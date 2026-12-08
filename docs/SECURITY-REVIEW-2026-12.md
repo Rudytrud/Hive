@@ -48,7 +48,7 @@ This was a static review of the working tree and the pinned Pump SDK IDLs, cross
 | Finding | Status |
 | --- | --- |
 | 1. Initialization | The singleton initializer must sign as the upgrade authority recorded in the vault program's linked ProgramData. Initialization rejects HIVE mint freeze authority and the Token-2022 extensions listed below. |
-| 2. Wrapped SOL cap | Both buys require the canonical legacy SPL wSOL ATA and measure native SOL plus its token balance. PumpSwap HIVE buys wrap the per-call maximum inside the instruction. Target buys debit the HIVE earmark and reject wSOL loss. Native SOL may cover two newly created canonical Pump fee-recipient ATAs, capped at the rent-exempt minimum for a standard token account per ATA and charged to the target leg's SOL limit. |
+| 2. Wrapped SOL cap | Both buys require the canonical legacy SPL wSOL ATA and measure native SOL plus its token balance. PumpSwap HIVE buys wrap exactly the exact-in quote amount (`buy_exact_quote_in_v2` arg 0, which must be <= the per-call maximum) inside the instruction. Target buys debit the HIVE earmark and reject wSOL loss. Native SOL may cover two newly created canonical Pump fee-recipient ATAs, capped at the rent-exempt minimum for a standard token account per ATA and charged to the target leg's SOL limit. |
 | 3. Other vault tokens | Both routes bind the user, base and quote mints, canonical user ATAs, and canonical market. The vault appears once and signs only in the user role. Buys check output deltas and preserve the vault's native rent floor. |
 | 4. Route allowlist | The program accepts two fixed program and discriminator pairs, each with fixed data and account lengths. Curve completion determines route eligibility and governance can disable PumpSwap. |
 | 5. Burns | Both burns require the canonical vault account for the mint and token program. Target burn credit equals the outstanding tracked purchase. Excess child tokens remain in the vault. |
@@ -63,3 +63,27 @@ Mint validation rejects freeze authorities and the Token-2022 extensions Permane
 Commit accounts are ordered HIVE first, then the targets in instruction order. Supply the mint and its Pump curve for each asset. Immediately after a completed curve, supply the canonical PumpSwap pool and its recorded base and quote token accounts. Each buy also receives the Pump curve separately to verify completion, including when the CPI uses PumpSwap.
 
 Config, PendingConfig, and Cycle use new serialized layouts. Existing accounts require migration or fresh initialization under a new deployment before these instructions can use the new state. The keeper offsets for the new layouts are published in the spec's `offsets.txt`.
+
+## Changes after the devnet fork run and the Codex re-review (Dec 2026)
+
+Found by running against the real Pump / PumpSwap bytecode on a devnet fork:
+
+- **Own fills tripped the price-move guard.** On a thin curve the vault's main-leg buy moved the price past `max_price_move_bps`, so the next leg failed with `PriceMoved`. The cycle reference now advances by each own fill (`advance_ref`), so the guard measures only movement made by others. Test: `own_fills_advance_the_price_reference`.
+- **`sync_native` needs SPL Token in the transaction.** Target buys of Token-2022 coins failed with `MissingAccount`. `BuyHive`/`BuyTarget` now take a typed `token_program` (SPL Token).
+- **Wrapping the whole cap starved native rent.** PumpSwap bills the buyer native rent (volume accumulator). The program now wraps only the exact-in amount; rent still counts against `max_sol`.
+- **Transactions over 1232 bytes.** Buys need an address lookup table (`KEEPER_LOOKUP_TABLE`); the devnet script creates one.
+
+Codex re-review (read-only, commit 0692e5f) confirmed findings 1-8 and 10 fixed and 9 partially fixed. New items and status:
+
+| Severity | Item | Status |
+| --- | --- | --- |
+| High | In-place upgrade of an initialized vault breaks on the new layouts | Not applicable yet (never deployed to mainnet). Deploy fresh. A migration instruction is required before any future layout change to a live vault. |
+| Medium | Price guards still trust a spot observation of the execution market | Residual. Caps bound exposure. Before mainnet consider a TWAP/oracle reference, minimum liquidity and max price impact. |
+| Medium | Negative PumpSwap virtual quote reserves were clamped to 0 | Fixed: signed sum, must be > 0. Test `swap_reference_applies_negative_virtual_reserves`. |
+| Medium | Permissionless `unwrap_sol` could close the wSOL ATA between keeper txs | Fixed: keeper recreates it idempotently inside each buy transaction. |
+| Medium | No SPL Token account for `sync_native` | Fixed (see above). |
+| Medium | A graduated-but-unmigrated target stalls commit retries | Fixed: keeper drops unready targets before persisting the selection (`canBuyTarget`). Keeper test added. |
+| Medium | Keeper treats an abandoned cycle as finalized | Open. Only the admin can abandon (the keeper never does); add a distinct on-chain outcome before mainnet. |
+| Low | Token-2022 fee-ATA rent allowance sized for 165-byte accounts | Open (Token-2022 ATAs are larger; buy fails safe, keeper prefunds these ATAs). |
+| Low | Dust-order rounding in the fill check | Open (fails toward accepting 1 base unit on 2-unit orders; budgets make it immaterial). |
+| Low | PumpSwap preflight: cashback pools / buyback ATA | Open (buy fails safe in simulation). |
