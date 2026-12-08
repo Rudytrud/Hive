@@ -4,8 +4,13 @@
  *
  *   1. Checks Pump on devnet allows coins quoted in a pump coin (Global.maxCurveDepth > 0).
  *   2. Launches a SOL-quoted test coin (stands in for $HIVE) and a child coin quoted in it.
- *   3. Initializes the vault with the test coin, funds it, and runs one full cycle:
+ *   3. Initializes the vault with the test coin (signed by the program's upgrade authority), funds
+ *      it, and runs one full cycle on the bonding curves:
  *      commit -> buy test coin (main + child leg) -> buy child with it -> burn both -> finalize.
+ *   4. PUMPSWAP=1: graduates both coins (wallet buys), migrates them to their canonical PumpSwap
+ *      pools (Pump's permissionless migrate) and runs a second full cycle through PumpSwap.
+ *      Needs several SOL of buys, so it is meant for a local fork; set it on public devnet only
+ *      when the wallet can afford it.
  *
  * Progress is saved to scripts/devnet/.state.json so a rerun picks up where it stopped.
  * Env: HIVE_DEVNET_RPC, HIVE_PROGRAM_ID, HIVE_WALLET (path to the devnet keypair).
@@ -15,6 +20,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
+import { OnlinePumpAmmSdk, PUMP_AMM_SDK, canonicalPumpPoolPda } from "@pump-fun/pump-sdk/swap";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { SolanaChainClient } from "../src/chain";
@@ -24,7 +30,7 @@ const SOL = 1_000_000_000n;
 const here = dirname(fileURLToPath(import.meta.url));
 const statePath = join(here, "../../../scripts/devnet/.state.json");
 
-type State = { programId?: string; hiveMint?: string; childMint?: string; initialized?: boolean; cycles?: number[] };
+type State = { programId?: string; hiveMint?: string; childMint?: string; initialized?: boolean; cycles?: number[]; swapCycles?: number[] };
 const load = (): State => (existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {});
 const save = (s: State) => writeFileSync(statePath, JSON.stringify(s, null, 2));
 const tx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
@@ -122,12 +128,7 @@ async function main() {
   const chain = new SolanaChainClient(env("HIVE_DEVNET_RPC"), program, hiveMint, wallet, 5);
   step("3. Initialize the vault");
   if (!(await conn.getAccountInfo(chain.config))) {
-    // The vault may call only Pump's buy instruction; read its discriminator from an SDK-built buy.
-    const tokenProgram = (await conn.getAccountInfo(hiveMint))!.owner;
-    const buyState = await sdk.fetchBuyState(hiveMint, chain.vaultPda, tokenProgram);
-    const probe = await PUMP_SDK.buyV2Instructions({ global, bondingCurveAccountInfo: buyState.bondingCurveAccountInfo, bondingCurve: buyState.bondingCurve, associatedUserAccountInfo: buyState.associatedUserAccountInfo, mint: hiveMint, user: chain.vaultPda, amount: new BN(1000), quoteAmount: new BN(1000), slippage: 5, tokenProgram, quoteTokenProgram: buyState.quoteTokenProgram });
-    const buy = probe.filter((i) => i.programId.equals(PUMP_PROGRAM_ID)).at(-1)!;
-    const allowed = [buy.data.subarray(0, 8), ...Array.from({ length: 7 }, () => Buffer.alloc(8))];
+    // Program IDs and buy discriminators are pinned in the program; only the policy is passed.
     const params = Buffer.concat([
       wallet.publicKey.toBuffer(), // keeper (the devnet wallet plays every role)
       wallet.publicKey.toBuffer(), // guardian
@@ -138,32 +139,63 @@ async function main() {
       i64(60n), // min 60 s between cycles
       i64(86_400n), // 24 h timelock
       i64(600n), // 10 min cycle timeout
-      ...allowed,
+      Buffer.from([1]), // PumpSwap route enabled
+      Buffer.from(new Uint16Array([1000]).buffer), // max 10% under the live-reserve quote (fees included)
+      Buffer.from(new Uint16Array([2000]).buffer), // max 20% price rise since commit
       ...Array.from({ length: 8 }, () => Buffer.alloc(32)),
     ]);
-    const data = Buffer.concat([ix8("initialize"), params, PUMP_PROGRAM_ID.toBuffer(), PUMP_AMM_PROGRAM_ID.toBuffer()]);
+    const data = Buffer.concat([ix8("initialize"), params]);
+    const programData = PublicKey.findProgramAddressSync([program.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0];
     const keys = [
       { pubkey: wallet.publicKey, isSigner: true, isWritable: true },
       { pubkey: chain.config, isSigner: false, isWritable: true },
       { pubkey: chain.vaultPda, isSigner: false, isWritable: false },
       { pubkey: hiveMint, isSigner: false, isWritable: false },
+      { pubkey: program, isSigner: false, isWritable: false },
+      { pubkey: programData, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ];
     const sig = await send(conn, wallet, [{ programId: program, keys, data }]);
-    console.log(`initialized, buy discriminator ${buy.data.subarray(0, 8).toString("hex")}\n  ${tx(sig)}`);
+    console.log(`initialized (admin = upgrade authority)\n  ${tx(sig)}`);
   } else console.log("already initialized");
   state.initialized = true;
   save(state);
 
   step("4. Fund the vault");
+  await fund(conn, wallet, chain);
+
+  step("5. One full cycle on the bonding curves");
+  const first = await runCycle(chain, childMint);
+  state.cycles = [...new Set([...(state.cycles ?? []), first])];
+  save(state);
+
+  if (process.env.PUMPSWAP === "1") {
+    step("6. Graduate and migrate both coins to PumpSwap");
+    await graduate(conn, wallet, sdk, hiveMint, null);
+    await migrate(conn, wallet, sdk, hiveMint, PublicKey.default);
+    await graduate(conn, wallet, sdk, childMint, hiveMint);
+    await migrate(conn, wallet, sdk, childMint, hiveMint);
+    step("7. Full cycle through PumpSwap");
+    await fund(conn, wallet, chain);
+    const id = await runCycle(chain, childMint);
+    state.swapCycles = [...new Set([...(state.swapCycles ?? []), id])];
+    save(state);
+  }
+
+  step("Done");
+  console.log(`\nAdd these to Vercel for a devnet preview:\n  NEXT_PUBLIC_HIVE_PROGRAM_ID=${program.toBase58()}\n  NEXT_PUBLIC_HIVE_MINT=${hiveMint.toBase58()}\n  NEXT_PUBLIC_TREASURY_PDA=${chain.vaultPda.toBase58()}`);
+}
+
+async function fund(conn: Connection, wallet: Keypair, chain: SolanaChainClient) {
   const want = 15n * (SOL / 100n); // 0.15 SOL
   const have = BigInt(await conn.getBalance(chain.vaultPda));
   if (have < want) {
     const sig = await send(conn, wallet, [SystemProgram.transfer({ fromPubkey: wallet.publicKey, toPubkey: chain.vaultPda, lamports: want - have })]);
     console.log(`sent ${Number(want - have) / 1e9} SOL to the vault ${addr(chain.vaultPda)}\n  ${tx(sig)}`);
   } else console.log(`vault holds ${Number(have) / 1e9} SOL`);
+}
 
-  step("5. One full cycle");
+async function runCycle(chain: SolanaChainClient, childMint: PublicKey): Promise<number> {
   const log = async (s: string) => console.log(`  signed ${tx(s)}`);
   let v = await chain.vault();
   let id = v.openCycleId;
@@ -212,14 +244,68 @@ async function main() {
   console.log("finalize_cycle");
   await chain.finalize(id, log);
   cy = (await chain.cycle(id))!;
-  state.cycles = [...new Set([...(state.cycles ?? []), id])];
-  save(state);
 
-  step("Done");
   console.log(`cycle ${id} finalized: ${cy.finalized}`);
   console.log(`  SOL spent: ${Number(cy.solSpentMain + cy.solSpentTarget.reduce((a: bigint, b: bigint) => a + b, 0n)) / 1e9}`);
   console.log(`  child bought ${cy.childBought[0]}, burned ${cy.childBurned[0]}`);
-  console.log(`\nAdd these to Vercel for a devnet preview:\n  NEXT_PUBLIC_HIVE_PROGRAM_ID=${program.toBase58()}\n  NEXT_PUBLIC_HIVE_MINT=${hiveMint.toBase58()}\n  NEXT_PUBLIC_TREASURY_PDA=${chain.vaultPda.toBase58()}`);
+  return id;
+}
+
+const curveOf = (mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), mint.toBuffer()], PUMP_PROGRAM_ID)[0];
+
+/** Wallet buys until the curve completes. quote = null: SOL; otherwise the coin is paid in `quote`. */
+async function graduate(conn: Connection, wallet: Keypair, sdk: OnlinePumpSdk, mint: PublicKey, quote: PublicKey | null) {
+  for (let n = 0; n < 60; n++) {
+    const info = await conn.getAccountInfo(curveOf(mint));
+    if (info!.data[48] === 1) {
+      console.log(`${mint.toBase58()} curve complete`);
+      return;
+    }
+    const tokenProgram = info ? (await conn.getAccountInfo(mint))!.owner : undefined;
+    const state = await sdk.fetchBuyState(mint, wallet.publicKey, tokenProgram);
+    const [global, feeConfig] = await Promise.all([sdk.fetchGlobal(), sdk.fetchFeeConfig()]);
+    let spend: BN;
+    if (quote) {
+      const qProg = (await conn.getAccountInfo(quote))!.owner;
+      const { getAssociatedTokenAddressSync } = await import("@solana/spl-token");
+      const bal = await conn.getTokenAccountBalance(getAssociatedTokenAddressSync(quote, wallet.publicKey, true, qProg)).catch(() => null);
+      const have = new BN(bal?.value.amount ?? "0");
+      if (have.lt(new BN(1_000_000))) {
+        await walletSwapBuy(conn, wallet, quote, SOL / 2n);
+        continue;
+      }
+      spend = have.muln(95).divn(100);
+    } else spend = new BN((SOL / 2n).toString());
+    const amount = getBuyTokenAmountFromSolAmount({ global, feeConfig, mintSupply: state.bondingCurve.tokenTotalSupply, bondingCurve: state.bondingCurve, amount: spend, quoteMint: state.quoteMint });
+    const ixs = await PUMP_SDK.buyV2Instructions({ global, bondingCurveAccountInfo: state.bondingCurveAccountInfo, bondingCurve: state.bondingCurve, associatedUserAccountInfo: state.associatedUserAccountInfo, mint, user: wallet.publicKey, amount, quoteAmount: spend, slippage: 10, tokenProgram: tokenProgram!, quoteTokenProgram: state.quoteTokenProgram });
+    const sig = await send(conn, wallet, ixs);
+    console.log(`  wallet buy ${mint.toBase58().slice(0, 6)} for ${spend.toString()} ${quote ? "quote units" : "lamports"} ${tx(sig)}`);
+  }
+  throw new Error(`${mint.toBase58()} did not graduate`);
+}
+
+/** Wallet buys `mint` on its canonical SOL PumpSwap pool. */
+async function walletSwapBuy(conn: Connection, wallet: Keypair, mint: PublicKey, lamports: bigint) {
+  const amm = new OnlinePumpAmmSdk(conn);
+  const state = await amm.swapSolanaState(canonicalPumpPoolPda(mint), wallet.publicKey);
+  const ixs = await PUMP_AMM_SDK.buyQuoteInput(state, new BN(lamports.toString()), 10);
+  const sig = await send(conn, wallet, ixs, [], 600_000);
+  console.log(`  wallet PumpSwap buy ${mint.toBase58().slice(0, 6)} for ${Number(lamports) / 1e9} SOL ${tx(sig)}`);
+}
+
+/** Pump's migrate is permissionless once the curve is complete: anyone may pay to create the canonical pool. */
+async function migrate(conn: Connection, wallet: Keypair, sdk: OnlinePumpSdk, mint: PublicKey, quote: PublicKey) {
+  const quoteMint = quote.equals(PublicKey.default) ? new PublicKey("So11111111111111111111111111111111111111112") : quote;
+  if (await conn.getAccountInfo(canonicalPumpPoolPda(mint, quoteMint))) {
+    console.log(`${mint.toBase58()} already migrated`);
+    return;
+  }
+  const global = await sdk.fetchGlobal();
+  const baseTokenProgram = (await conn.getAccountInfo(mint))!.owner;
+  const quoteTokenProgram = quote.equals(PublicKey.default) ? undefined : (await conn.getAccountInfo(quote))!.owner;
+  const ix = await PUMP_SDK.migrateV2Instruction({ withdrawAuthority: global.withdrawAuthority, mint, user: wallet.publicKey, quoteMint: quote, baseTokenProgram, quoteTokenProgram });
+  const sig = await send(conn, wallet, [ix], [], 1_000_000);
+  console.log(`migrated ${mint.toBase58()} -> pool ${canonicalPumpPoolPda(mint, quoteMint).toBase58()}\n  ${tx(sig)}`);
 }
 
 main().catch((e) => {
