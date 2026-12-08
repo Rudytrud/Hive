@@ -10,6 +10,8 @@ Motion (three layers, per taste-skill and Impeccable; see the Motion block in gl
    hero zoom-out (glass pushes forward, blurs, dissolves); statement lights word by word; network zooms up and its cells are named;
    flywheel pins on desktop and is walked step by step (card lifts, arrow draws, its line of text lights); allocation bar wipes in; closing panel lifts.
 3. Hover and press on every control (mouse only): buttons step 1px and press, arrows move 3px, nav underlines draw, cards lift, artwork zooms 1.03.
+Hero at rest: the cluster sways and breathes, the honey cell pulses, a band of light crosses the glass, glints catch on its edges, the light under it shifts.
+Backdrop: a large, soft, fixed copy of the hive sits behind every page (components/HiveBackdrop.tsx), fading in as the hero dissolves and turning slowly with scroll. <body> has no background so it can show; the page colour is on <html>.
 Page changes use View Transitions; the nav holds still while the page changes. The nav condenses after scrolling.
 Phones: moments that need a pinned screen are shown finished. Reduced motion: everything is shown finished, no transitions.
 Honesty rule: mockup sample values (24 tokens, 12.4 SOL, WAVE/STACK/PEAK/ORBIT) are never shown; the site prints real figures.

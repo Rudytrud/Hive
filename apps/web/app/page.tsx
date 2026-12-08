@@ -32,7 +32,7 @@ export default async function Home() {
         <HeroArt />
         <div className="shell relative">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/hero-cells.jpg" alt="" width={1848} height={1564} className="hero-art mx-auto mb-2 w-[92%] max-w-[26rem] [mask-image:radial-gradient(closest-side,#000_62%,transparent)] lg:hidden" />
+          <img src="/hero-cells.jpg" alt="" width={1848} height={1564} className="hero-art hero-art--small mx-auto mb-2 w-[92%] max-w-[26rem] [mask-image:radial-gradient(closest-side,#000_62%,transparent)] lg:hidden" />
           <div className="hero-copy max-w-[52rem] pb-16 lg:pb-10" data-enter>
             <h1 className="display text-[clamp(2.5rem,4.95vw,5.75rem)] leading-[1.02] lg:whitespace-nowrap">
               <span className="line" style={{ ["--l" as string]: 0 }}>

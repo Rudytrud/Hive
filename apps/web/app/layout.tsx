@@ -5,6 +5,7 @@ import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { Nav } from "@/components/Nav";
 import { Footer } from "@/components/Footer";
+import { HiveBackdrop } from "@/components/HiveBackdrop";
 import { PageTransition } from "@/components/PageTransition";
 import { env } from "@/lib/env";
 
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to content
         </a>
         <Providers>
+          <HiveBackdrop />
           <Nav />
           <main id="main">{children}</main>
           <Footer />

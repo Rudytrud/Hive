@@ -3,10 +3,18 @@
 import { useEffect, useRef } from "react";
 
 /**
- * The hero artwork. Three nested layers so the motions never fight:
- * outer settles in on load, middle zooms as the hero scrolls away (reads --p from the section),
- * inner drifts slowly and leans a few pixels toward the pointer on devices with a mouse.
+ * The hero artwork, alive: it sways and breathes, the honey cell glows, light sweeps across the
+ * glass and small glints catch on its edges. Nested layers keep the motions from fighting:
+ * outer develops on load, middle zooms as the hero scrolls away (reads --p from the section),
+ * inner sways and leans a few pixels toward the pointer on devices with a mouse.
  */
+const GLINTS = [
+  { left: 60, top: 15, delay: 0, size: 1 },
+  { left: 22, top: 62, delay: 1.7, size: 0.8 },
+  { left: 85, top: 40, delay: 3.1, size: 0.9 },
+  { left: 46, top: 88, delay: 4.4, size: 0.7 },
+];
+
 export function HeroArt() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -39,9 +47,17 @@ export function HeroArt() {
   return (
     <div ref={ref} aria-hidden="true" className="hero-art pointer-events-none absolute inset-y-0 right-0 hidden w-[60%] lg:block">
       <div className="hero-art__zoom absolute inset-0">
-        <div className="hero-art__drift absolute inset-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/hero-cells.jpg" alt="" width={1848} height={1564} fetchPriority="high" className="absolute bottom-0 right-[-3%] h-[86%] w-auto max-w-none [mask-image:linear-gradient(90deg,transparent,#000_24%),linear-gradient(180deg,transparent_4%,#000_22%)] [mask-composite:intersect]" />
+        <div className="hero-art__lean absolute inset-0">
+          <div className="hero-art__sway absolute bottom-0 right-[-3%] aspect-[1848/1564] h-[86%] [mask-image:linear-gradient(90deg,transparent,#000_24%),linear-gradient(180deg,transparent_4%,#000_22%)] [mask-composite:intersect]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/hero-cells.jpg" alt="" width={1848} height={1564} fetchPriority="high" className="absolute inset-0 h-full w-full" />
+            <span className="hero-art__glow" />
+            <span className="hero-art__rays" />
+            <span className="hero-art__sheen" />
+            {GLINTS.map((g, i) => (
+              <span key={i} className="hero-art__glint" style={{ left: `${g.left}%`, top: `${g.top}%`, animationDelay: `${g.delay}s`, ["--gs" as string]: g.size }} />
+            ))}
+          </div>
         </div>
       </div>
     </div>
