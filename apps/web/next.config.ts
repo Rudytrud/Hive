@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  transpilePackages: ["@hive/shared", "@hive/config", "@hive/database", "@hive/ranking"],
+  transpilePackages: ["@hive/shared", "@hive/config", "@hive/database", "@hive/ranking", "@hive/keeper", "@hive/indexer"],
   serverExternalPackages: ["postgres"],
   images: { unoptimized: true },
   async headers() {

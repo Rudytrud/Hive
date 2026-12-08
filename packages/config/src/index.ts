@@ -41,6 +41,10 @@ export type ServerEnv = z.infer<typeof serverEnvSchema>;
 export const keeperEnvSchema = serverEnvSchema.extend({
   /** Path to the keeper keypair file. Never the key itself, never committed. */
   KEEPER_KEYPAIR_PATH: z.string().optional(),
+  /** Hosted keeper only (serverless cron, no filesystem): the keeper key as a JSON byte array, stored as a secret env var. */
+  KEEPER_SECRET_KEY: z.string().optional(),
+  /** Shared secret the cron trigger sends as `Authorization: Bearer <CRON_SECRET>` to /api/cron/*. */
+  CRON_SECRET: z.string().optional(),
   KEEPER_DRY_RUN: bool.default(true),
   KEEPER_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
   /** Smallest vault balance (lamports) that starts a cycle. UNRESOLVED default. */

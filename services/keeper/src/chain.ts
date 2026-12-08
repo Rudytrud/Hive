@@ -54,7 +54,10 @@ export class SolanaChainClient implements ChainClient {
     this.vaultPda = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], program)[0];
   }
   static loadKeypair(path: string): Keypair {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8")) as number[]));
+    return SolanaChainClient.keypairFromJson(readFileSync(path, "utf8"));
+  }
+  static keypairFromJson(json: string): Keypair {
+    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(json) as number[]));
   }
   private cyclePda(id: number) {
     return PublicKey.findProgramAddressSync([Buffer.from("cycle"), u64(BigInt(id))], this.program)[0];
