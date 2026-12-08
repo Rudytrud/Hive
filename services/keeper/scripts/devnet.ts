@@ -24,6 +24,7 @@ import { OnlinePumpAmmSdk, PUMP_AMM_SDK, canonicalPumpPoolPda } from "@pump-fun/
 import { AddressLookupTableProgram, ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { SolanaChainClient } from "../src/chain";
+import { confirmByPolling } from "../src/confirm";
 
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const SOL = 1_000_000_000n;
@@ -63,8 +64,8 @@ async function send(conn: Connection, payer: Keypair, ixs: TransactionInstructio
   const sim = await conn.simulateTransaction(t, { commitment: "confirmed" });
   if (sim.value.err) throw new Error(`simulation failed: ${JSON.stringify(sim.value.err)}\n  ${(sim.value.logs ?? []).slice(-8).join("\n  ")}`);
   const sig = await conn.sendRawTransaction(t.serialize(), { skipPreflight: true, maxRetries: 5 });
-  const res = await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-  if (res.value.err) throw new Error(`transaction failed: ${JSON.stringify(res.value.err)} ${tx(sig)}`);
+  const res = await confirmByPolling(conn, sig, lastValidBlockHeight, t.serialize());
+  if (res.err) throw new Error(`transaction failed: ${JSON.stringify(res.err)} ${tx(sig)}`);
   return sig;
 }
 

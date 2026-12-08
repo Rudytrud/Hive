@@ -6,6 +6,7 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import bs58 from "bs58";
+import { confirmByPolling } from "./confirm";
 import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./index";
 
 /**
@@ -179,9 +180,10 @@ export class SolanaChainClient implements ChainClient {
     const sim = await this.conn.simulateTransaction(tx, { commitment: "confirmed" });
     if (sim.value.err) throw new Error(`simulation failed: ${JSON.stringify(sim.value.err)} ${(sim.value.logs ?? []).slice(-25).join(" | ")}`);
     await onSigned(signature); // persisted before broadcast
-    await this.conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 5 });
-    const res = await this.conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
-    if (res.value.err) throw new Error(`transaction failed: ${JSON.stringify(res.value.err)}`);
+    const raw = tx.serialize();
+    await this.conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 5 });
+    const res = await confirmByPolling(this.conn, signature, lastValidBlockHeight, raw);
+    if (res.err) throw new Error(`transaction failed: ${JSON.stringify(res.err)}`);
     return signature;
   }
 

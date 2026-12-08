@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { feeSharingConfigPda, OnlinePumpSdk, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { ComputeBudgetProgram, Connection, PublicKey, TransactionMessage, VersionedTransaction, type Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { SolanaChainClient } from "../src/chain";
+import { confirmByPolling } from "../src/confirm";
 
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const env = (n: string) => process.env[n] ?? (() => { throw new Error(`${n} is not set`); })();
@@ -22,7 +23,7 @@ async function send(conn: Connection, payer: Keypair, ixs: TransactionInstructio
   const sim = await conn.simulateTransaction(t, { commitment: "confirmed" });
   if (sim.value.err) throw new Error(`simulation failed: ${JSON.stringify(sim.value.err)}\n  ${(sim.value.logs ?? []).slice(-8).join("\n  ")}`);
   const sig = await conn.sendRawTransaction(t.serialize(), { skipPreflight: true });
-  await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
+  await confirmByPolling(conn, sig, lastValidBlockHeight);
   return sig;
 }
 
