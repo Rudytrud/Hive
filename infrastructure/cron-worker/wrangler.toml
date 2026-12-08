@@ -1,0 +1,11 @@
+name = "hive-cron-devnet"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+crons = ["* * * * *", "*/2 * * * *"]
+
+[vars]
+TARGET_URL = "https://hive-launchpad-git-functional-rudy-ef30.vercel.app"
+# secrets: CRON_SECRET, VERCEL_BYPASS (wrangler secret put ...)

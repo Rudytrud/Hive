@@ -34,7 +34,7 @@ const SOL = 1_000_000_000n;
 const here = dirname(fileURLToPath(import.meta.url));
 const statePath = join(here, "../../../scripts/devnet/.state.json");
 
-type State = { programId?: string; hiveMint?: string; childMint?: string; initialized?: boolean; cycles?: number[]; swapCycles?: number[]; lookupTable?: string };
+type State = { programId?: string; hiveMint?: string; childMint?: string; seedCoins?: string[]; initialized?: boolean; cycles?: number[]; swapCycles?: number[]; lookupTable?: string };
 const load = (): State => (existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {});
 const save = (s: State) => writeFileSync(statePath, JSON.stringify(s, null, 2));
 const tx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
@@ -114,18 +114,8 @@ async function main() {
 
   step("2b. Child coin quoted in the test coin (the paired launch Hive offers)");
   if (!state.childMint) {
-    const mint = Keypair.generate();
-    const pumpQuote = await sdk.fetchPumpQuote(hiveMint, { global });
-    if (!pumpQuote) throw new Error("Pump says the test coin cannot be used as a quote.");
-    const quoteTokenProgram = await sdk.fetchQuoteTokenProgram(hiveMint);
-    const ix = await PUMP_SDK.createV2Instruction({
-      mint: mint.publicKey, name: "Hive Devnet Child", symbol: "HIVEC", uri: "https://hive-launchpad.vercel.app/devnet-child.json",
-      creator: wallet.publicKey, user: wallet.publicKey, mayhemMode: false, quoteMint: hiveMint, quoteTokenProgram, pumpQuote: pumpQuote.accounts,
-    });
-    const sig = await send(conn, wallet, [ix], [mint]);
-    state.childMint = mint.publicKey.toBase58();
+    state.childMint = (await createChild(conn, wallet, sdk, hiveMint, "Hive Devnet Child", "HIVEC")).toBase58();
     save(state);
-    console.log(`created ${addr(mint.publicKey)}\n  ${tx(sig)}`);
   } else console.log(`exists ${addr(state.childMint)}`);
   const childMint = new PublicKey(state.childMint);
 
@@ -194,18 +184,32 @@ async function main() {
   step("4. Fund the vault");
   await fund(conn, wallet, chain);
 
-  step("5. One full cycle on the bonding curves");
-  const first = await runCycle(chain, childMint);
-  state.cycles = [...new Set([...(state.cycles ?? []), first])];
-  save(state);
+  if ((await curveStatus(conn, hiveMint)) === "trading") {
+    step("5. One full cycle on the bonding curves");
+    const first = await runCycle(chain, childMint);
+    state.cycles = [...new Set([...(state.cycles ?? []), first])];
+    save(state);
+  }
 
   if (process.env.PUMPSWAP === "1") {
-    step("6. Graduate and migrate both coins to PumpSwap");
-    await graduate(conn, wallet, sdk, hiveMint, null);
-    await migrate(conn, wallet, sdk, hiveMint, PublicKey.default);
-    await graduate(conn, wallet, sdk, childMint, hiveMint);
-    await migrate(conn, wallet, sdk, childMint, hiveMint);
-    step("7. Full cycle through PumpSwap");
+    step("6. Graduate and migrate $HIVE to PumpSwap");
+    if ((await curveStatus(conn, hiveMint)) !== "migrated") {
+      await graduate(conn, wallet, sdk, hiveMint, null);
+      await migrate(conn, wallet, sdk, hiveMint, PublicKey.default);
+    } else console.log("  $HIVE already trades on PumpSwap");
+    // A $HIVE-quoted child graduates only after (virtual quote x virtual tokens / remaining tokens) - virtual
+    // quote more $HIVE goes into its curve. On devnet that is more $HIVE than the wallet and the $HIVE pool hold
+    // together, so the child stays on its curve and the cycle mixes venues: $HIVE through PumpSwap, the child on
+    // its curve. The child-on-PumpSwap leg is covered by the LiteSVM tests.
+    const need = await hiveToGraduate(conn, childMint);
+    const have = await walletHive(conn, wallet, hiveMint);
+    if ((await curveStatus(conn, childMint)) === "trading" && need > 0n && need < have) {
+      await graduate(conn, wallet, sdk, childMint, hiveMint);
+    }
+    if ((await curveStatus(conn, childMint)) === "complete") await migrate(conn, wallet, sdk, childMint, hiveMint);
+    if ((await curveStatus(conn, childMint)) === "trading") console.log(`  child ${addr(childMint)} needs ${need} more $HIVE base units to graduate; the wallet holds ${have}. It stays on its curve.`);
+
+    step("7. Full cycle with $HIVE bought through PumpSwap");
     await fund(conn, wallet, chain);
     const id = await runCycle(chain, childMint);
     state.swapCycles = [...new Set([...(state.swapCycles ?? []), id])];
@@ -244,7 +248,20 @@ async function runCycle(chain: SolanaChainClient, childMint: PublicKey): Promise
       await new Promise((r) => setTimeout(r, (SAMPLE_SPACING + 1) * 1000));
     }
     console.log("commit_targets");
-    await chain.commitTargets(randomBytes(32).toString("hex"), [childMint.toBase58()], log);
+    // The previous cycle's own buys moved the price; samples taken before them stay in the median until they
+    // age out of sample_window (PriceMoved). Keep sampling and retry, as the keeper does on later passes.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await chain.commitTargets(randomBytes(32).toString("hex"), [childMint.toBase58()], log);
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/"Custom":60(15|28)\}/.test(msg) || attempt > 40) throw err;
+        console.log(`  commit rejected (${/6015/.test(msg) ? "PriceMoved" : "InsufficientSamples"}); sampling and retrying in ${SAMPLE_SPACING + 10}s (attempt ${attempt})`);
+        await chain.recordPrices([chain.hiveMintKey.toBase58(), childMint.toBase58()]);
+        await new Promise((r) => setTimeout(r, (SAMPLE_SPACING + 10) * 1000));
+      }
+    }
     v = await chain.vault();
     id = v.openCycleId!;
   }
@@ -287,6 +304,43 @@ async function runCycle(chain: SolanaChainClient, childMint: PublicKey): Promise
   console.log(`  SOL spent: ${Number(cy.solSpentMain + cy.solSpentTarget.reduce((a: bigint, b: bigint) => a + b, 0n)) / 1e9}`);
   console.log(`  child bought ${cy.childBought[0]}, burned ${cy.childBurned[0]}`);
   return id;
+}
+
+async function createChild(conn: Connection, wallet: Keypair, sdk: OnlinePumpSdk, hiveMint: PublicKey, name: string, symbol: string): Promise<PublicKey> {
+  const global = await sdk.fetchGlobal();
+  const mint = Keypair.generate();
+  const pumpQuote = await sdk.fetchPumpQuote(hiveMint, { global });
+  if (!pumpQuote) throw new Error("Pump says the test coin cannot be used as a quote.");
+  const quoteTokenProgram = await sdk.fetchQuoteTokenProgram(hiveMint);
+  const ix = await PUMP_SDK.createV2Instruction({
+    mint: mint.publicKey, name, symbol, uri: "https://hive-launchpad.vercel.app/devnet-child.json",
+    creator: wallet.publicKey, user: wallet.publicKey, mayhemMode: false, quoteMint: hiveMint, quoteTokenProgram, pumpQuote: pumpQuote.accounts,
+  });
+  const sig = await send(conn, wallet, [ix], [mint]);
+  console.log(`created ${addr(mint.publicKey)}\n  ${tx(sig)}`);
+  return mint.publicKey;
+}
+
+/** "trading" on the curve, "complete" (waiting for migration) or "migrated" to PumpSwap. */
+async function curveStatus(conn: Connection, mint: PublicKey): Promise<"trading" | "complete" | "migrated"> {
+  const d = (await conn.getAccountInfo(curveOf(mint)))!.data;
+  if (d[48] !== 1) return "trading";
+  return d.readBigUInt64LE(24) === 0n && d.readBigUInt64LE(32) === 0n ? "migrated" : "complete";
+}
+
+/** Quote units still needed to complete a curve: vQ * vT / (vT - realT) - vQ. */
+async function hiveToGraduate(conn: Connection, mint: PublicKey): Promise<bigint> {
+  const d = (await conn.getAccountInfo(curveOf(mint)))!.data;
+  if (d[48] === 1) return 0n;
+  const [vT, vQ, rT] = [d.readBigUInt64LE(8), d.readBigUInt64LE(16), d.readBigUInt64LE(24)];
+  return (vQ * vT) / (vT - rT) - vQ;
+}
+
+async function walletHive(conn: Connection, wallet: Keypair, hiveMint: PublicKey): Promise<bigint> {
+  const { getAssociatedTokenAddressSync } = await import("@solana/spl-token");
+  const prog = (await conn.getAccountInfo(hiveMint))!.owner;
+  const bal = await conn.getTokenAccountBalance(getAssociatedTokenAddressSync(hiveMint, wallet.publicKey, true, prog)).catch(() => null);
+  return BigInt(bal?.value.amount ?? "0");
 }
 
 const curveOf = (mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), mint.toBuffer()], PUMP_PROGRAM_ID)[0];
