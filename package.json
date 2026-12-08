@@ -1,0 +1,29 @@
+{
+  "name": "hive",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter @hive/web dev",
+    "build": "pnpm --filter @hive/web build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @hive/database generate",
+    "keeper": "pnpm --filter @hive/keeper start",
+    "indexer": "pnpm --filter @hive/indexer start"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "tsx": "^4.19.2",
+    "@types/node": "^22.10.0",
+    "@hive/shared": "workspace:*",
+    "@hive/ranking": "workspace:*",
+    "@hive/config": "workspace:*",
+    "@hive/keeper": "workspace:*",
+    "@hive/indexer": "workspace:*",
+    "@hive/database": "workspace:*",
+    "@solana/web3.js": "^1.98.0",
+    "@electric-sql/pglite": "^0.2.15",
+    "drizzle-orm": "^0.38.3"
+  }
+}

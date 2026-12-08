@@ -1,0 +1,20 @@
+[package]
+name = "hive-vault"
+version = "0.1.0"
+description = "Program-controlled treasury for the Hive buyback-and-burn flywheel"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "hive_vault"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+[dependencies]
+anchor-lang = "0.31.1"
+anchor-spl = "0.31.1"

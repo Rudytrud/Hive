@@ -1,0 +1,96 @@
+import { z } from "zod";
+import { isBase58Address } from "@hive/shared";
+
+const address = z
+  .string()
+  .trim()
+  .refine((v) => isBase58Address(v), "must be a base58 Solana address");
+const optionalAddress = z.preprocess((v) => (v === "" ? undefined : v), address.optional());
+const optionalUrl = z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional());
+const bool = z.preprocess((v) => (typeof v === "string" ? v.toLowerCase() === "true" : v), z.boolean());
+const bigintString = z.string().regex(/^\d+$/).transform((v) => BigInt(v));
+
+/** Values safe to expose to the browser. */
+export const publicEnvSchema = z.object({
+  NEXT_PUBLIC_SOLANA_NETWORK: z.enum(["mainnet-beta", "devnet", "localnet"]).default("mainnet-beta"),
+  NEXT_PUBLIC_SOLANA_RPC_URL: optionalUrl,
+  NEXT_PUBLIC_HIVE_MINT: optionalAddress,
+  NEXT_PUBLIC_HIVE_PROGRAM_ID: optionalAddress,
+  NEXT_PUBLIC_TREASURY_PDA: optionalAddress,
+  NEXT_PUBLIC_APP_URL: optionalUrl,
+  NEXT_PUBLIC_X_URL: optionalUrl,
+  NEXT_PUBLIC_GITHUB_URL: optionalUrl,
+  NEXT_PUBLIC_DOCS_URL: optionalUrl,
+  NEXT_PUBLIC_PRELAUNCH_MODE: bool.default(true),
+  /** Share of a Hive-launched coin's creator fees routed to the treasury. Decided: 2000 (20%). */
+  NEXT_PUBLIC_TREASURY_FEE_SHARE_BPS: z.coerce.number().int().min(0).max(10_000).default(2000),
+});
+export type PublicEnv = z.infer<typeof publicEnvSchema>;
+
+export const serverEnvSchema = publicEnvSchema.extend({
+  SOLANA_RPC_URL: optionalUrl,
+  SOLANA_RPC_FALLBACK_URLS: z.string().optional(),
+  HELIUS_API_KEY: z.string().optional(),
+  DATABASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  METADATA_STORAGE: z.enum(["pinata", "none"]).default("none"),
+  PINATA_JWT: z.string().optional(),
+  PINATA_GATEWAY: z.string().default("https://gateway.pinata.cloud"),
+});
+export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+export const keeperEnvSchema = serverEnvSchema.extend({
+  /** Path to the keeper keypair file. Never the key itself, never committed. */
+  KEEPER_KEYPAIR_PATH: z.string().optional(),
+  KEEPER_DRY_RUN: bool.default(true),
+  KEEPER_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
+  /** Smallest vault balance (lamports) that starts a cycle. UNRESOLVED default. */
+  CYCLE_MIN_VAULT_LAMPORTS: bigintString.default("1000000000"),
+  /** Minimum seconds between cycles. UNRESOLVED default. */
+  CYCLE_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(60).default(3600),
+  /** Hard cap on lamports spent in one cycle. Enforced on-chain too. */
+  CYCLE_MAX_SPEND_LAMPORTS: bigintString.default("5000000000"),
+  MAX_SLIPPAGE_BPS: z.coerce.number().int().min(1).max(2000).default(300),
+  ALERT_WEBHOOK_URL: optionalUrl,
+  HEALTH_PORT: z.coerce.number().int().default(8787),
+});
+export type KeeperEnv = z.infer<typeof keeperEnvSchema>;
+
+function parse<T extends z.ZodTypeAny>(schema: T, source: Record<string, string | undefined>, label: string): z.infer<T> {
+  const result = schema.safeParse(source);
+  if (!result.success) {
+    const lines = result.error.issues.map((i) => `  ${i.path.join(".")}: ${i.message}`).join("\n");
+    throw new Error(`Invalid ${label} environment:\n${lines}`);
+  }
+  return result.data;
+}
+
+export const loadPublicEnv = (src: Record<string, string | undefined>) => parse(publicEnvSchema, src, "public");
+export const loadServerEnv = (src: Record<string, string | undefined> = process.env) => parse(serverEnvSchema, src, "server");
+export const loadKeeperEnv = (src: Record<string, string | undefined> = process.env) => parse(keeperEnvSchema, src, "keeper");
+
+export interface Readiness {
+  mode: "prelaunch" | "live";
+  /** Why live functionality is off. Empty when live. */
+  blockers: string[];
+}
+
+/**
+ * Live mode needs the flag off AND every dependency present.
+ * A missing piece keeps the app in prelaunch no matter what the flag says.
+ */
+export function readiness(env: PublicEnv & Partial<ServerEnv>): Readiness {
+  const blockers: string[] = [];
+  if (env.NEXT_PUBLIC_PRELAUNCH_MODE) blockers.push("Prelaunch mode is on.");
+  if (!env.NEXT_PUBLIC_HIVE_MINT) blockers.push("The $HIVE mint is not configured.");
+  if (!env.NEXT_PUBLIC_HIVE_PROGRAM_ID) blockers.push("The hive-vault program ID is not configured.");
+  if (!env.NEXT_PUBLIC_TREASURY_PDA) blockers.push("The treasury vault address is not configured.");
+  if (!env.NEXT_PUBLIC_SOLANA_RPC_URL && !env.SOLANA_RPC_URL) blockers.push("No Solana RPC URL is configured.");
+  return { mode: blockers.length === 0 ? "live" : "prelaunch", blockers };
+}
+
+export function rpcUrls(env: ServerEnv): string[] {
+  const urls = [env.SOLANA_RPC_URL, env.NEXT_PUBLIC_SOLANA_RPC_URL, ...(env.SOLANA_RPC_FALLBACK_URLS?.split(",") ?? [])]
+    .map((u) => u?.trim())
+    .filter((u): u is string => !!u);
+  return [...new Set(urls)];
+}

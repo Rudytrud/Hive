@@ -1,0 +1,27 @@
+{
+  "name": "@hive/indexer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@hive/shared": "workspace:*",
+    "@hive/config": "workspace:*",
+    "@hive/database": "workspace:*",
+    "@hive/ranking": "workspace:*",
+    "@solana/web3.js": "^1.98.0",
+    "@solana/spl-token": "^0.4.9",
+    "@pump-fun/pump-sdk": "4.3.1",
+    "bn.js": "^5.2.1",
+    "drizzle-orm": "^0.38.3",
+    "pino": "^9.5.0"
+  },
+  "devDependencies": {
+    "@types/bn.js": "^5.1.6"
+  }
+}

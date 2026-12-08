@@ -1,0 +1,25 @@
+import { PROTOCOL } from "@/lib/env";
+
+/** The allocation rule as a single bar: half to $HIVE, the other half in three equal slots. */
+export function SplitBar() {
+  const slot = (PROTOCOL.ecosystemSharePct / PROTOCOL.targets).toFixed(2).replace(/\.?0+$/, "");
+  return (
+    <figure>
+      <div className="flex h-12 w-full gap-px" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
+        <div className="flex items-center bg-honey px-4 text-sm font-semibold text-carbon" style={{ width: `${PROTOCOL.hiveSharePct}%` }}>
+          $HIVE {PROTOCOL.hiveSharePct}%
+        </div>
+        {Array.from({ length: PROTOCOL.targets }, (_, i) => (
+          <div key={i} className="flex flex-1 items-center justify-center bg-raised px-2 text-sm text-ivory">
+            <span className="num">#{i + 1}</span>
+            <span className="num ml-1.5 hidden text-muted sm:inline">{slot}%</span>
+          </div>
+        ))}
+      </div>
+      <figcaption className="mt-3 max-w-[68ch] text-sm leading-relaxed text-muted">
+        Each cycle spends what the vault holds above rent, up to the per-cycle cap. Half buys $HIVE. The other half is three equal slots, one per selected token ({slot}% each).
+        A slot with no eligible token is not spent: it stays in the vault for the next cycle. Rounding dust goes to $HIVE.
+      </figcaption>
+    </figure>
+  );
+}

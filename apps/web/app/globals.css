@@ -1,0 +1,198 @@
+@import "tailwindcss";
+
+@theme {
+  --color-carbon: #141414;
+  --color-surface: #1c1c1c;
+  --color-raised: #232323;
+  --color-line: #2e2e2c;
+  --color-ivory: #f5f2ea;
+  --color-honey: #f5b82e;
+  --color-amber: #d98a16;
+  --color-muted: #929292;
+  --color-danger: #e5674f;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root {
+  color-scheme: dark;
+  --hex-clip: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+html {
+  background: var(--color-carbon);
+  scrollbar-color: #3a3936 var(--color-carbon);
+  scrollbar-width: thin;
+}
+
+body {
+  background: var(--color-carbon);
+  color: var(--color-ivory);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  caret-color: var(--color-honey);
+}
+
+::selection {
+  background: var(--color-honey);
+  color: var(--color-carbon);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-honey);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+  letter-spacing: -0.022em;
+}
+p {
+  text-wrap: pretty;
+}
+
+a {
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+
+/* Numbers in tables and ledgers line up. */
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum", "zero";
+}
+
+.shell {
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+/* Buttons take the cut corners of a hexagon cell instead of a pill. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  clip-path: polygon(0.6rem 0, calc(100% - 0.6rem) 0, 100% 50%, calc(100% - 0.6rem) 100%, 0.6rem 100%, 0 50%);
+  transition: background-color 160ms var(--ease-out-expo), color 160ms var(--ease-out-expo), transform 160ms var(--ease-out-expo);
+}
+.btn:active {
+  transform: translateY(1px);
+}
+.btn-primary {
+  background: var(--color-honey);
+  color: var(--color-carbon);
+}
+.btn-primary:hover {
+  background: #ffc94a;
+}
+.btn-quiet {
+  background: var(--color-raised);
+  color: var(--color-ivory);
+}
+.btn-quiet:hover {
+  background: #2d2d2b;
+}
+.btn[aria-disabled="true"],
+.btn:disabled {
+  background: var(--color-raised);
+  color: #7d7d7b;
+  cursor: not-allowed;
+}
+/* clip-path hides outlines, so focus is drawn as a filter instead. */
+.btn:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 0 var(--color-ivory)) drop-shadow(0 0 0.15rem var(--color-honey));
+}
+
+.field {
+  width: 100%;
+  min-height: 2.75rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  padding: 0.6rem 0.8rem;
+  font-size: 0.9375rem;
+  color: var(--color-ivory);
+  transition: border-color 140ms ease;
+}
+.field::placeholder {
+  color: #8a8a88;
+}
+.field:hover {
+  border-color: #45443f;
+}
+.field:focus-visible {
+  outline: none;
+  border-color: var(--color-honey);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.rule {
+  border-top: 1px solid var(--color-line);
+}
+
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+table.ledger {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+table.ledger th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-muted);
+  padding: 0.6rem 0.9rem 0.6rem 0;
+  border-bottom: 1px solid var(--color-line);
+  white-space: nowrap;
+}
+table.ledger td {
+  padding: 0.8rem 0.9rem 0.8rem 0;
+  border-bottom: 1px solid #242422;
+  white-space: nowrap;
+}
+table.ledger tbody tr:hover td {
+  background: #191918;
+}
+
+/* Travelling light on the mechanism diagram. */
+@keyframes hex-orbit {
+  to {
+    offset-distance: 100%;
+  }
+}
+@keyframes cell-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
