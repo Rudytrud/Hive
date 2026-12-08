@@ -15,3 +15,11 @@ Backdrop: a large, soft, fixed copy of the hive sits behind every page (componen
 Page changes use View Transitions; the nav holds still while the page changes. The nav condenses after scrolling.
 Phones: moments that need a pinned screen are shown finished. Reduced motion: everything is shown finished, no transitions.
 Honesty rule: mockup sample values (24 tokens, 12.4 SOL, WAVE/STACK/PEAK/ORBIT) are never shown; the site prints real figures.
+
+## Hero hive and cell sections (v5)
+
+- The hero hive is seven separate cells cut from `hero-cells.jpg` by `scripts/cut_cells.py` (outlines traced by hand; output in `apps/web/public/cells/`, positions in `apps/web/lib/cells.json`). Where a neighbour overlapped a cell, that corner is missing once the cell stands alone.
+- `HiveCluster`: cells fly in and lock together on load; the full artwork fades in underneath once assembled. Scroll progress `--p` pushes each cell out along its own line (`--dx/--dy`), so the hive comes apart as the hero leaves.
+- `CellSection`: one cell per flywheel part ($HIVE, Trading, Creator fees, Treasury, Buybacks, Burns). The cell flies in from the side as its section enters, then floats. The seventh cell is the "still open" one in the closing panel.
+- The pinned flywheel walkthrough is gone; the loop diagram closes the sequence.
+- Reduced motion: no assemble, no float; cells and sections are simply in place.

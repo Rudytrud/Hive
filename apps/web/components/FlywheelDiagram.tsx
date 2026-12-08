@@ -5,7 +5,7 @@ import { LogoMark } from "./Logo";
  * Cards sit on a circle around the Hive mark; amber arcs with arrowheads join them and draw in once.
  */
 const ICON = { fill: "none", stroke: "currentColor", strokeWidth: 2.1, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-const icons = {
+export const icons = {
   trading: (
     <svg viewBox="0 0 48 48" {...ICON}>
       <path d="M12 14v24M12 20h0M8.5 22h7v9h-7zM24 8v26M20.5 14h7v11h-7zM36 6v22M32.5 10h7v9h-7z" />

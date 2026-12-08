@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { Arrow } from "@/components/Arrow";
 import { Network } from "@/components/Network";
-import { FlywheelMoment } from "@/components/FlywheelMoment";
-import { HeroArt } from "@/components/HeroArt";
+import { CellSection } from "@/components/CellSection";
+import { FlywheelDiagram, icons } from "@/components/FlywheelDiagram";
+import { HiveCluster } from "@/components/HiveCluster";
 import { ScrollScene } from "@/components/ScrollScene";
 import { Statement } from "@/components/Statement";
 import { SplitBar } from "@/components/SplitBar";
 import { TokenTable } from "@/components/TokenTable";
 import { getStats, getVaultLamports, listTokens } from "@/lib/data";
-import { isLive } from "@/lib/env";
+import { isLive, PROTOCOL } from "@/lib/env";
 import { sol } from "@/lib/format";
 
 export const revalidate = 30;
@@ -29,10 +30,11 @@ export default async function Home() {
     <div className="overflow-x-clip">
       {/* 1. Hero: enters once; zooms out as it scrolls away */}
       <ScrollScene mode="exit" className="relative flex min-h-[100svh] items-center pt-[5.5rem]">
-        <HeroArt />
+        <div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[60%] lg:block">
+          <HiveCluster lean className="absolute bottom-0 right-[-3%] aspect-[1848/1564] h-[86%]" />
+        </div>
         <div className="shell relative">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/hero-cells.jpg" alt="" width={1848} height={1564} className="hero-art hero-art--small mx-auto mb-2 w-[92%] max-w-[26rem] [mask-image:radial-gradient(closest-side,#000_62%,transparent)] lg:hidden" />
+          <HiveCluster className="cluster--inset relative mx-auto mb-4 aspect-[1848/1564] w-full max-w-[28rem] lg:hidden" />
           <div className="hero-copy max-w-[52rem] pb-16 lg:pb-10" data-enter>
             <h1 className="display text-[clamp(2.5rem,4.95vw,5.75rem)] leading-[1.02] lg:whitespace-nowrap">
               <span className="line" style={{ ["--l" as string]: 0 }}>
@@ -56,6 +58,11 @@ export default async function Home() {
       </ScrollScene>
 
       <Statement lines={["Every trade pays a fee.", "Every fee funds a buyback.", "Every buyback is burned."]} />
+
+      {/* The hive came apart in the hero. Each cell now has a section of its own. */}
+      <CellSection cell="hive" side="right" eyebrow="The centre" title="$HIVE holds the comb together.">
+        Every token launched here is paired to $HIVE, so it trades against $HIVE instead of SOL. One cell in the middle; every other cell connects to it.
+      </CellSection>
 
       {/* 2. Ecosystem */}
       <ScrollScene mode="enter" className="zoom-in shell grid items-center gap-12 py-[clamp(5rem,12vh,9rem)] lg:min-h-[100svh] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1fr)]">
@@ -81,8 +88,37 @@ export default async function Home() {
         <Network tokens={rows.slice(0, 4).map((t) => ({ mint: t.mint, symbol: t.symbol ?? "?" }))} />
       </ScrollScene>
 
-      {/* 3. Mechanism: pinned on desktop and walked step by step */}
-      <FlywheelMoment />
+      {/* 3. The flywheel, one cell at a time */}
+      <CellSection cell="trading" side="left" eyebrow="Step 1 · Trading" title="It starts with a trade." icon={icons.trading}>
+        People buy and sell $HIVE and the tokens paired to it. Nothing else has to happen for the engine to run.
+      </CellSection>
+      <CellSection cell="fees" side="right" eyebrow="Step 2 · Creator fees" title="Every trade pays a fee." icon={icons.fees}>
+        All of $HIVE&apos;s creator fees, and {PROTOCOL.treasuryFeeSharePct}% of the fees from tokens launched here, are routed to one place.
+      </CellSection>
+      <CellSection cell="treasury" side="left" eyebrow="Step 3 · Treasury" title="Fees gather in a vault no one can empty." icon={icons.treasury}>
+        The treasury is owned by a program with no withdraw function. Funds can only leave to buy tokens that are then burned.
+      </CellSection>
+      <CellSection cell="buybacks" side="right" eyebrow="Step 4 · Buybacks" title="The vault buys." icon={icons.buybacks}>
+        {PROTOCOL.hiveSharePct}% buys $HIVE. The other {PROTOCOL.ecosystemSharePct}% is split evenly across the top {PROTOCOL.targets} paired tokens, chosen by real buyers and volume.
+      </CellSection>
+      <CellSection cell="burns" side="left" eyebrow="Step 5 · Burns" title="Then it burns everything it bought." icon={icons.burns}>
+        Supply leaves for good, in the same cycle, with a transaction anyone can check.
+      </CellSection>
+
+      {/* The five steps close into one loop */}
+      <ScrollScene mode="enter" className="flywheel shell grid items-center gap-12 py-[clamp(5rem,12vh,9rem)] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1fr)]">
+        <div className="zoom-in__copy">
+          <p className="eyebrow">The mechanism</p>
+          <h2 id="mechanism" className="display mt-8 text-[clamp(2.5rem,5vw,5.25rem)] leading-[1.02]">
+            And then it starts again.
+          </h2>
+          <p className="lede mt-8 max-w-[30ch]">Five steps, one loop. It runs on its own for as long as people trade.</p>
+          <Link href="/flywheel" className="link-cta mt-10">
+            Learn how it works <Arrow />
+          </Link>
+        </div>
+        <FlywheelDiagram />
+      </ScrollScene>
 
       {/* 4. Allocation */}
       <ScrollScene mode="enter" className="wipe-in shell py-[clamp(4rem,10vh,8rem)]">
@@ -114,8 +150,10 @@ export default async function Home() {
       {/* 5. Close */}
       <ScrollScene mode="enter" className="lift-in shell pb-10 pt-[clamp(4rem,10vh,8rem)]">
           <div className="card flex flex-col items-center px-6 py-[clamp(4rem,9vw,7.5rem)] text-center">
-            <h2 className="display max-w-[14ch] text-[clamp(2.5rem,6vw,5.75rem)] leading-[0.98]">Add your token to the Hive.</h2>
-            <p className="lede mt-7 max-w-[36ch]">Paired to $HIVE from its first trade. You sign in your own wallet.</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/cells/open.webp" alt="" width={536} height={417} loading="lazy" className="cell-in__float mb-8 w-[min(46%,15rem)] drop-shadow-[0_30px_40px_rgba(150,100,30,0.25)]" />
+            <h2 className="display max-w-[14ch] text-[clamp(2.5rem,6vw,5.75rem)] leading-[0.98]">One cell is still open.</h2>
+            <p className="lede mt-7 max-w-[36ch]">Add your token to the Hive. Paired to $HIVE from its first trade, signed in your own wallet.</p>
             <div className="mt-11 flex flex-wrap items-center justify-center gap-4">
               <Link href="/launch" className="btn btn-primary min-h-[3.75rem] px-9 text-[1.125rem]">
                 Launch Token <Arrow />
