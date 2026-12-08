@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { OnlinePumpAmmSdk, PUMP_AMM_SDK, buyQuoteInput, canonicalPumpPoolPda as ammCanonicalPool } from "@pump-fun/pump-sdk/swap";
+import { OnlinePumpAmmSdk, PUMP_AMM_SDK, buyQuoteInput, canonicalPumpPoolPda as ammCanonicalPool, supportsTradeV2 } from "@pump-fun/pump-sdk/swap";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
@@ -21,6 +21,8 @@ import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./in
 export class PumpSwapNotImplemented extends Error {}
 /** Byte offsets of the vault's Config account (see programs/hive-vault tests: keeper_byte_offsets_match_the_account_layout). */
 export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, cycleCount: 542, openCycle: 550, lastCycleTs: 551 } as const;
+/** PumpSwap Pool.is_cashback_coin (8 disc + bump + index + 5 pubkeys + lp_supply + coin_creator + mayhem). */
+export const POOL_CASHBACK_OFFSET = 244;
 
 const ix8 = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
 const u64 = (v: bigint) => {
@@ -191,6 +193,7 @@ export class SolanaChainClient implements ChainClient {
     const m = await this.market(this.hiveMint, NATIVE_MINT);
     if (!m) return false;
     if (!m.complete) return true;
+    if (m.cashback) return false;
     const cfg = await this.conn.getAccountInfo(this.config);
     return !!m.pool && !!cfg && cfg.data[CONFIG_OFFSETS.pumpswapEnabled] === 1;
   }
@@ -203,6 +206,7 @@ export class SolanaChainClient implements ChainClient {
     }
     const m = await this.market(new PublicKey(mint), this.hiveMint);
     if (!m?.complete) return true;
+    if (m.cashback) return false;
     const cfg = await this.conn.getAccountInfo(this.config);
     return !!cfg && cfg.data[CONFIG_OFFSETS.pumpswapEnabled] === 1;
   }
@@ -215,7 +219,7 @@ export class SolanaChainClient implements ChainClient {
    * Where a coin trades: its curve while live; once complete, its canonical PumpSwap pool
    * (index 0, created by Pump's migrate, quote = the curve's quote mint).
    */
-  private async market(mint: PublicKey, quote: PublicKey): Promise<{ curve: PublicKey; complete: boolean; pool?: PublicKey; poolBase?: PublicKey; poolQuote?: PublicKey } | null> {
+  private async market(mint: PublicKey, quote: PublicKey): Promise<{ curve: PublicKey; complete: boolean; pool?: PublicKey; poolBase?: PublicKey; poolQuote?: PublicKey; cashback?: boolean } | null> {
     const curve = this.curvePda(mint);
     const info = await this.conn.getAccountInfo(curve);
     if (!info) return null;
@@ -225,7 +229,8 @@ export class SolanaChainClient implements ChainClient {
     const pool = ammCanonicalPool(mint, quote);
     const p = await this.conn.getAccountInfo(pool);
     if (!p || !p.owner.equals(PUMP_AMM_PROGRAM_ID)) return { curve, complete };
-    return { curve, complete, pool, poolBase: new PublicKey(p.data.subarray(139, 171)), poolQuote: new PublicKey(p.data.subarray(171, 203)) };
+    // Pool.is_cashback_coin @244: such pools only trade through v1, which the vault does not route.
+    return { curve, complete, pool, poolBase: new PublicKey(p.data.subarray(139, 171)), poolQuote: new PublicKey(p.data.subarray(171, 203)), cashback: p.data[POOL_CASHBACK_OFFSET] === 1 };
   }
 
   /** commit_targets remaining accounts for one coin: [mint, curve] (+ [pool, pool_base, pool_quote] when complete). */
@@ -296,6 +301,7 @@ export class SolanaChainClient implements ChainClient {
       if (!cfg || cfg.data[CONFIG_OFFSETS.pumpswapEnabled] !== 1) throw new PumpSwapNotImplemented("PumpSwap route is disabled in the vault params");
       const quoteProgram = (await this.conn.getAccountInfo(quote))!.owner;
       const state = await this.amm.swapSolanaState(m.pool, this.vaultPda, ata, getAssociatedTokenAddressSync(quote, this.vaultPda, true, quoteProgram));
+      if (!supportsTradeV2(state.pool)) throw new PumpSwapNotImplemented(`${mint.toBase58()} is a cashback pool; it only trades through PumpSwap v1, which the vault does not route`);
       const { base } = buyQuoteInput({
         quote: spend, slippage: this.slippagePct, baseReserve: state.poolBaseAmount, quoteReserve: state.poolQuoteAmount,
         virtualQuoteReserves: state.pool.virtualQuoteReserves, globalConfig: state.globalConfig, baseMintAccount: state.baseMintAccount,
@@ -308,6 +314,7 @@ export class SolanaChainClient implements ChainClient {
       const ixs = await PUMP_AMM_SDK.buyExactQuoteInV2Instructions(state, spend, new BN(minOut.toString()));
       const buy = ixs.filter((i) => i.programId.equals(PUMP_AMM_PROGRAM_ID)).at(-1);
       if (!buy) throw new Error("SDK returned no PumpSwap buy instruction");
+      await this.useExistingBuybackAta(buy, state.globalConfig.buybackFeeRecipients, quote, quoteProgram);
       return { buy, minOut, ata, tokenProgram, curve: m.curve };
     }
     const state = await this.sdk.fetchBuyState(mint, this.vaultPda, tokenProgram);
@@ -318,6 +325,25 @@ export class SolanaChainClient implements ChainClient {
     if (!buy) throw new Error("SDK returned no Pump buy instruction");
     const out = BigInt(amount.toString());
     return { buy, minOut: (out * BigInt(100 - this.slippagePct)) / 100n, ata, tokenProgram, curve: m.curve };
+  }
+  /**
+   * buy_exact_quote_in_v2 pays a protocol leg to a listed buyback recipient's canonical quote ATA. The SDK
+   * picks a recipient at random, and for a $HIVE-quoted pool that ATA usually does not exist yet, so the buy
+   * reverted. Point the buy at a recipient whose ATA exists; if none does, the keeper creates one (it pays the
+   * rent, never the vault).
+   */
+  private async useExistingBuybackAta(buy: TransactionInstruction, recipients: PublicKey[], quote: PublicKey, quoteProgram: PublicKey): Promise<void> {
+    const listed = recipients.filter((r) => !r.equals(PublicKey.default));
+    const atas = listed.map((r) => getAssociatedTokenAddressSync(quote, r, true, quoteProgram));
+    const slot = buy.keys.findIndex((k) => atas.some((a) => a.equals(k.pubkey)));
+    if (slot < 0 || atas.length === 0) return;
+    const infos = await this.conn.getMultipleAccountsInfo(atas);
+    let pick = infos.findIndex((i) => !!i);
+    if (pick < 0) {
+      pick = 0;
+      await this.send([createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, atas[0], listed[0], quote, quoteProgram)], async () => {}, 100_000);
+    }
+    buy.keys[slot] = { ...buy.keys[slot], pubkey: atas[pick] };
   }
   /** The vault is a PDA: it signs inside the program, so it must not be marked as a transaction signer. */
   private forwardKeys(buy: TransactionInstruction): AccountMeta[] {
