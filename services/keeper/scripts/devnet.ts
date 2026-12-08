@@ -170,7 +170,7 @@ async function main() {
       i64(BigInt(SAMPLE_SPACING)), // keeper price samples at least 20 s apart
       Buffer.from([MIN_SAMPLES]), // commit needs 3 samples...
       i64(600n), // ...taken within the last 10 min
-      u64(SOL), // $HIVE market must hold >= 1 SOL of (virtual) quote reserve
+      u64(SOL / 10n), // $HIVE market must hold >= 0.1 SOL of (virtual) quote reserve (devnet curves start near 0.3 SOL)
       u64(1_000_000n), // a target market must hold >= 1 $HIVE (6 decimals) of quote reserve
       Buffer.from(new Uint16Array([2500]).buffer), // one buy may spend at most 25% of the quote reserve
     ]);

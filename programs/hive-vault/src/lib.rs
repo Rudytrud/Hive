@@ -907,7 +907,8 @@ fn check_commit_market(
     let mut fresh = [[0; 2]; PRICE_SAMPLES];
     let mut count = 0;
     for sample in &log.samples[..usize::from(log.count)] {
-        if (0..=params.sample_window).contains(&now.saturating_sub(sample.ts)) {
+        // A sample from this same second (e.g. recorded earlier in the commit transaction) does not count.
+        if (1..=params.sample_window).contains(&now.saturating_sub(sample.ts)) {
             fresh[count] = [sample.base, sample.quote];
             count += 1;
         }
@@ -1270,15 +1271,15 @@ pub struct Params {
 impl Params {
     pub fn validate(&self) -> Result<()> {
         require!(
-            self.max_slippage_bps <= 2_000 && self.max_price_move_bps <= 5_000,
+            (1..=2_000).contains(&self.max_slippage_bps) && self.max_price_move_bps <= 5_000,
             HiveError::InvalidParams
         );
         require!(
             (1..=7 * MIN_TIMELOCK).contains(&self.sample_window)
                 && (1..=self.sample_window).contains(&self.sample_spacing)
                 && usize::from(self.min_samples) <= PRICE_SAMPLES
-                && i64::from(self.min_samples.saturating_sub(1)) * self.sample_spacing
-                    <= self.sample_window
+                // One spacing of slack beyond the minimum span, for keeper cadence and commit latency.
+                && i64::from(self.min_samples) * self.sample_spacing <= self.sample_window
                 && (1..=BPS).contains(&u64::from(self.max_impact_bps)),
             HiveError::InvalidParams
         );
@@ -1876,7 +1877,10 @@ mod tests {
         assert!(p.validate().is_err());
         p.min_samples = 8;
         assert!(p.validate().is_err());
+        // 8 samples 10 s apart need 70 s plus one spacing of slack.
         p.sample_window = 70;
+        assert!(p.validate().is_err());
+        p.sample_window = 80;
         assert!(p.validate().is_ok());
         p.sample_spacing = 0;
         assert!(p.validate().is_err());
@@ -1894,6 +1898,9 @@ mod tests {
         assert!(p.validate().is_err());
         let mut p = params(5_000, false);
         p.max_targets = 4;
+        assert!(p.validate().is_err());
+        let mut p = params(5_000, false);
+        p.max_slippage_bps = 0; // every fill would fail DustOrder
         assert!(p.validate().is_err());
         let mut p = params(5_000, false);
         p.max_slippage_bps = 2_001;

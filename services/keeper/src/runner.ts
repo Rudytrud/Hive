@@ -33,6 +33,13 @@ export class DrizzleStore implements Store {
     const [r] = await this.db.select().from(rankingSnapshots).where(eq(rankingSnapshots.cycleId, cycleId));
     return r ? { canonicalJson: r.canonicalJson, result: r.result as RankingResult } : null;
   }
+  async discardSelection(cycleId: number) {
+    await this.db.transaction(async (trx) => {
+      await trx.delete(eligibilityRecords).where(eq(eligibilityRecords.cycleId, cycleId));
+      await trx.delete(rankingSnapshots).where(eq(rankingSnapshots.cycleId, cycleId));
+      await trx.delete(keeperExecutions).where(and(eq(keeperExecutions.cycleId, cycleId), eq(keeperExecutions.step, "commit")));
+    });
+  }
   async setCycleState(cycleId: number, state: CycleState, failure?: string) {
     await this.db.insert(cycles).values({ id: cycleId, state, failure: failure ?? null }).onConflictDoUpdate({ target: cycles.id, set: { state, failure: failure ?? null } });
   }

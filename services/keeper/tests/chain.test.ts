@@ -73,4 +73,17 @@ describe("PumpSwap pre-checks", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0][0].keys[1].pubkey.equals(atas[0])).toBe(true);
   });
+
+  it("sizes a buy to max_impact_bps of the effective quote reserve (2% headroom)", async () => {
+    const accounts = graduated(false);
+    const curve = PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), coin.toBuffer()], PUMP)[0];
+    const live = Buffer.alloc(150);
+    live.writeBigUInt64LE(1_000_000_000n, 16); // 1 SOL-equivalent virtual quote reserve, curve live
+    accounts.set(curve.toBase58(), acct(PUMP, live));
+    const config = PublicKey.findProgramAddressSync([Buffer.from("config")], program)[0];
+    accounts.get(config.toBase58())!.data.writeUInt16LE(2500, CONFIG_OFFSETS.maxImpactBps);
+    const { c } = client(accounts);
+    expect(await c.clampToImpact(coin, hive, 10n ** 12n)).toBe(245_000_000n);
+    expect(await c.clampToImpact(coin, hive, 1_000n)).toBe(1_000n);
+  });
 });

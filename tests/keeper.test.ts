@@ -395,6 +395,21 @@ describe("abandoned cycles and reference prices", () => {
     expect(await tick(d)).toMatchObject({ kind: "completed" });
   });
 
+  it("discards a rejected selection so the next pass re-ranks instead of wedging", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    let discarded = 0;
+    Object.assign(store, { discardSelection: async (c: number) => (discarded++, store.snaps.delete(c), store.exec.delete(`${c}:commit`)) });
+    chain.failNext.set("commit", 99);
+    const out = await tick(deps(chain, store));
+    expect(out).toMatchObject({ kind: "waiting", reason: expect.stringMatching(/re-ranked/) });
+    expect(discarded).toBe(1);
+    chain.failNext.clear();
+    const d = deps(chain, store);
+    d.buildSnapshot = async () => snapshot(["X", "Y", "Z"]);
+    expect(await tick(d)).toMatchObject({ kind: "completed", cycleId: 0, targets: ["Z", "Y", "X"] });
+  });
+
   it("drops targets without enough fresh samples instead of failing the commit", async () => {
     const chain = new FakeChain();
     Object.assign(chain, { recordPrices: async (m: string[]) => m, missingSamples: async (m: string[]) => m.filter((x) => x === "C") });

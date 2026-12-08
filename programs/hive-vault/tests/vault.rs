@@ -1932,6 +1932,9 @@ fn commit_requires_fresh_samples_and_enforces_the_median_for_each_market() {
     env.warp(10);
     set_token_amount(&mut env.svm, quote_account, 2 * HIVE_RESERVE);
     env.record_price(&keeper, child).unwrap();
+    // A sample from the commit's own second does not count.
+    expect_err(env.commit(&keeper, &[child]), HiveError::InsufficientSamples);
+    env.warp(1);
     // The equally weighted median of the two ratios is 1.5 times the original price.
     set_token_amount(&mut env.svm, quote_account, 9 * HIVE_RESERVE / 4 + 1);
     expect_err(env.commit(&keeper, &[child]), HiveError::PriceMoved);
@@ -1941,6 +1944,7 @@ fn commit_requires_fresh_samples_and_enforces_the_median_for_each_market() {
     env.warp(10);
     set_curve_quote(&mut env, hive, 2 * SOL_RESERVE);
     env.record_price(&keeper, hive).unwrap();
+    env.warp(1);
     expect_err(env.commit(&keeper, &[child]), HiveError::PriceMoved);
     set_curve_quote(&mut env, hive, SOL_RESERVE);
     env.commit(&keeper, &[child]).unwrap();

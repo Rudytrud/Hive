@@ -78,6 +78,8 @@ export interface Store {
   saveSnapshot(cycleId: number, canonicalJson: string, result: RankingResult, config: RankingConfig): Promise<void>;
   getSnapshot(cycleId: number): Promise<{ canonicalJson: string; result: RankingResult } | null>;
   setCycleState(cycleId: number, state: CycleState, failure?: string): Promise<void>;
+  /** Forget a cycle's saved selection and its commit attempts (no commit landed), so it is re-ranked. Optional. */
+  discardSelection?(cycleId: number): Promise<void>;
 }
 
 export interface KeeperConfig {
@@ -217,9 +219,10 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     if (prevId >= 0 && (await store.getExecution(prevId, "abandoned"))?.status !== "confirmed") {
       const prev = await chain.cycle(prevId);
       if (prev?.outcome === "abandoned") {
+        // State first, marker last: a crash in between just repeats these idempotent writes next pass.
+        await store.setCycleState(prevId, "failed", "abandoned by admin after the cycle timeout");
         if (prevFinalize && prevFinalize.status !== "confirmed") await store.putExecution({ ...prevFinalize, status: "failed", error: "cycle was abandoned" });
         await store.putExecution({ cycleId: prevId, step: "abandoned", status: "confirmed", signature: null, attempts: 1, error: null });
-        await store.setCycleState(prevId, "failed", "abandoned by admin after the cycle timeout");
         log("cycle.abandoned", { cycleId: prevId });
         return { kind: "abandoned", cycleId: prevId };
       }
@@ -290,7 +293,21 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     }
     await store.setCycleState(cycleId, "committing");
     const { snapshotHash, targets } = saved.result;
-    await runStep(deps, cycleId, "commit", (s) => chain.commitTargets(snapshotHash, targets, s));
+    try {
+      await runStep(deps, cycleId, "commit", (s) => chain.commitTargets(snapshotHash, targets, s));
+    } catch (err) {
+      if (deps.fatal?.(err)) throw err;
+      // runStep only gives up after resolving any recorded signature, so no commit landed. A market can
+      // fail commit checks (LowLiquidity, PriceMoved, InsufficientSamples) and recover later: drop this
+      // selection so the next pass re-ranks and retries instead of wedging on a stale snapshot.
+      const now = await chain.vault();
+      if (now.openCycleId === null && now.nextCycleId === cycleId && store.discardSelection) {
+        await store.discardSelection(cycleId);
+        log("commit.discarded", { cycleId, error: err instanceof Error ? err.message : String(err) });
+        return { kind: "waiting", reason: `Commit rejected; the selection will be re-ranked next pass: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400) };
+      }
+      throw err;
+    }
   }
 
   const id = cycleId;

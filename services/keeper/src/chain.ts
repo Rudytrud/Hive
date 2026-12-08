@@ -20,7 +20,7 @@ import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./in
  */
 export class PumpSwapNotImplemented extends Error {}
 /** Byte offsets of the vault's Config account (see programs/hive-vault tests: keeper_byte_offsets_match_the_account_layout). */
-export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, sampleSpacing: 538, minSamples: 546, sampleWindow: 547, cycleCount: 577, openCycle: 585, lastCycleTs: 586 } as const;
+export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, maxImpactBps: 571, sampleSpacing: 538, minSamples: 546, sampleWindow: 547, cycleCount: 577, openCycle: 585, lastCycleTs: 586 } as const;
 /** Cycle.finalized / Cycle.outcome (0 open, 1 settled, 2 abandoned). */
 export const CYCLE_OFFSETS = { finalized: 297, outcome: 363 } as const;
 /** PriceLog: mint @8, 8 samples of [ts i64, base u64, quote u64] from @40, head @232, count @233. */
@@ -159,7 +159,10 @@ export class SolanaChainClient implements ChainClient {
   private async prefundBuyAccounts(buy: TransactionInstruction, mints: PublicKey[]): Promise<void> {
     const keys = buy.keys.map((k) => k.pubkey);
     const infos = await this.conn.getMultipleAccountsInfo(keys);
-    const missing = new Set(keys.filter((k, i) => !infos[i] && buy.keys[i].isWritable).map((k) => k.toBase58()));
+    // A canonical ATA address can hold lamports without being a token account yet (system-owned, no data):
+    // the program only credits rent for accounts that were empty before the CPI, so create those too.
+    const uninitialized = (i: number) => !infos[i] || (infos[i]!.owner.equals(SystemProgram.programId) && infos[i]!.data.length === 0);
+    const missing = new Set(keys.filter((k, i) => uninitialized(i) && buy.keys[i].isWritable).map((k) => k.toBase58()));
     if (missing.size === 0) return;
     const programs = await Promise.all(mints.map(async (m) => (await this.conn.getAccountInfo(m))!.owner));
     const create: TransactionInstruction[] = [];
@@ -256,6 +259,40 @@ export class SolanaChainClient implements ChainClient {
     return keys;
   }
 
+  /**
+   * The effective quote reserve the program measures price impact against (read_market): the curve's
+   * virtual quote reserves, or after graduation the pool's quote balance plus its signed virtual offset.
+   */
+  async effectiveQuoteReserve(mint: PublicKey, quote: PublicKey): Promise<bigint | null> {
+    const m = await this.market(mint, quote);
+    if (!m) return null;
+    if (!m.complete) {
+      const d = (await this.conn.getAccountInfo(m.curve))!.data;
+      return d.readBigUInt64LE(16);
+    }
+    if (!m.pool || !m.poolQuote) return null;
+    const [p, bal] = await Promise.all([this.conn.getAccountInfo(m.pool), this.conn.getTokenAccountBalance(m.poolQuote)]);
+    if (!p) return null;
+    const lo = p.data.readBigUInt64LE(245);
+    const hi = p.data.readBigInt64LE(253);
+    const virt = (hi << 64n) + lo;
+    const eff = BigInt(bal.value.amount) + virt;
+    return eff > 0n ? eff : 0n;
+  }
+
+  /**
+   * Largest spend that stays inside max_impact_bps of the effective quote reserve, with 2% headroom for the
+   * reserve moving and for native costs the program counts in `spent`. Returns `want` when it already fits.
+   */
+  async clampToImpact(mint: PublicKey, quote: PublicKey, want: bigint): Promise<bigint> {
+    const cfg = await this.conn.getAccountInfo(this.config);
+    const reserve = await this.effectiveQuoteReserve(mint, quote);
+    if (!cfg || reserve === null) return want;
+    const bps = BigInt(cfg.data.readUInt16LE(CONFIG_OFFSETS.maxImpactBps));
+    const cap = (reserve * bps * 98n) / (10_000n * 100n);
+    return want < cap ? want : cap;
+  }
+
   priceLogPda(mint: PublicKey) {
     return PublicKey.findProgramAddressSync([Buffer.from("price"), mint.toBuffer()], this.program)[0];
   }
@@ -309,7 +346,7 @@ export class SolanaChainClient implements ChainClient {
     const now = this.now();
     const out: string[] = [];
     for (const m of mints) {
-      const fresh = (await this.sampleTimes(new PublicKey(m))).filter((t) => now - t >= 0 && now - t <= window).length;
+      const fresh = (await this.sampleTimes(new PublicKey(m))).filter((t) => now - t >= 1 && now - t <= window).length; // same-second samples do not count on-chain
       if (fresh < minSamples) out.push(m);
     }
     return out;
@@ -433,7 +470,8 @@ export class SolanaChainClient implements ChainClient {
   async buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null> {
     if (maxLamports === 0n) return null;
     // Spend a little under the cap so price movement inside the slippage band still fits the on-chain budget.
-    const spend = (maxLamports * 100n) / BigInt(100 + this.slippagePct);
+    const spend = await this.clampToImpact(this.hiveMint, NATIVE_MINT, (maxLamports * 100n) / BigInt(100 + this.slippagePct));
+    if (spend === 0n) throw new Error("the $HIVE market is too thin for any buy within max_impact_bps");
     const { buy, minOut, ata, tokenProgram, curve } = await this.venueBuy(this.hiveMint, NATIVE_MINT, spend);
     // PumpSwap: the program wraps exactly the exact-in quote amount; rent the venue bills (volume
     // accumulator, fee ATAs) comes from native SOL and still counts against max_sol on-chain.
@@ -450,7 +488,8 @@ export class SolanaChainClient implements ChainClient {
     const cy = await this.cycle(cycleId);
     if (!cy) throw new Error("cycle not found");
     const mint = new PublicKey(cy.targets[index]);
-    const spend = (maxHive * 100n) / BigInt(100 + this.slippagePct);
+    const spend = await this.clampToImpact(mint, this.hiveMint, (maxHive * 100n) / BigInt(100 + this.slippagePct));
+    if (spend === 0n) throw new Error(`${mint.toBase58()} market is too thin for any buy within max_impact_bps`);
     const { buy, minOut, ata, tokenProgram, curve } = await this.venueBuy(mint, this.hiveMint, spend);
     const hive = await this.hiveAta();
     const solAllowance = cy.slotSolBudget - cy.solSpentTarget[index] < 5_000_000n ? cy.slotSolBudget - cy.solSpentTarget[index] : 5_000_000n;
