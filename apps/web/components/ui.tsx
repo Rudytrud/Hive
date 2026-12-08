@@ -8,8 +8,8 @@ export function PageHeader({ title, lede, children }: { title: string; lede: str
     <div className="shell pb-10 pt-36 md:pt-44">
       <div className="flex flex-wrap items-end justify-between gap-6" data-enter>
         <div>
-          <h1 className="display text-[clamp(2.5rem,5vw,4.25rem)] leading-[0.98]">{title}</h1>
-          <p className="mt-5 max-w-[60ch] text-[1.0625rem] leading-relaxed text-[#4a453d]">{lede}</p>
+          <h1 className="display text-[clamp(2.5rem,5.4vw,4.75rem)] leading-[0.98]">{title}</h1>
+          <p className="lede mt-6 max-w-[44ch]">{lede}</p>
         </div>
         {children}
       </div>
@@ -32,7 +32,7 @@ export function Section({ title, aside, children, id }: { title: string; aside?:
 /** A row of figures separated by hairlines. Not cards: one ledger line. */
 export function Figures({ items }: { items: Array<{ label: string; value: string; note?: string }> }) {
   return (
-    <dl className="grid grid-cols-2 border-y border-ink md:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
+    <dl className="grid grid-cols-2 border-y border-line md:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
       {items.map((it, i) => (
         <div key={it.label} className={`flex flex-col-reverse gap-1.5 px-0 py-6 pr-4 lg:px-6 lg:first:pl-0 ${i > 0 ? "lg:border-l lg:border-line" : ""}`}>
           <dt className="text-sm text-muted lg:whitespace-nowrap">{it.label}</dt>
@@ -48,7 +48,7 @@ export function Figures({ items }: { items: Array<{ label: string; value: string
 
 export function Empty({ title, body, action }: { title: string; body: string; action?: { href: string; label: string } }) {
   return (
-    <div className="flex flex-col items-start gap-3 border border-line bg-[#f9f2e7] px-8 py-12">
+    <div className="flex flex-col items-start gap-3 card px-8 py-12">
       <svg width="34" height="38" viewBox="0 0 34 38" fill="none" aria-hidden="true">
         <path d="M17 1.5l15 8.6v17.8l-15 8.6-15-8.6V10.1z" stroke="#d98a16" strokeWidth="1.25" />
       </svg>
@@ -65,7 +65,7 @@ export function Empty({ title, body, action }: { title: string; body: string; ac
 
 export function LoadError({ message }: { message: string }) {
   return (
-    <div role="alert" className="border border-danger/50 bg-surface px-6 py-6">
+    <div role="alert" className="rounded-3xl border border-danger/50 bg-surface px-6 py-6">
       <h3 className="text-base font-semibold">Could not load this data</h3>
       <p className="mt-2 max-w-[60ch] text-[0.9375rem] leading-relaxed text-muted">{message}</p>
     </div>
@@ -104,7 +104,7 @@ export function Meter({ bps, label }: { bps: number | null; label: string }) {
   const p = Math.max(0, Math.min(10_000, bps)) / 100;
   return (
     <span className="inline-flex items-center gap-2.5">
-      <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} className="block h-1.5 w-20 bg-raised">
+      <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p)} className="block h-1.5 w-20 overflow-hidden rounded-full bg-raised">
         <span className="block h-full bg-honey" style={{ width: `${p}%` }} />
       </span>
       <span className="num text-[0.8125rem] text-muted">{p.toFixed(0)}%</span>

@@ -1,8 +1,8 @@
 # Design
-Direction: the owner's mockup. Warm ivory paper (#F4EADE), black ink (#141414), honey (#F5B82E) and amber (#D98A16) as the only colour.
-Type: Geist Sans. Display is weight 700 with -0.04em tracking; no serif. Geist Mono only for addresses and signatures.
-Hero: bold two-line headline left, a live 3D piece of honeycomb right (components/HoneyChunk.tsx, photo fallback public/honeycomb-still.jpg), black block button with arrow, underlined text link, and a ruled strip: Creator fees -> Buybacks -> Burns, with a honey status badge.
-Journey: six pinned screens below the hero; one wax-and-honey 3D comb acts out the flywheel stages as the camera moves (components/HiveScene.tsx). A stage rail on the right is the diagram.
-Page changes: a wall of paper-coloured hexagonal cells with amber edges turns over in 3D from the click point (components/PageTransition.tsx).
-Rules: black hairlines, no cards, no shadows except the comb's contact shadow. Reduced motion, data-saver and low-power devices get stills and no transition.
-Note: custom CSS lives in @layer base/components so Tailwind utilities can override it.
+Source of truth: the owner's three mockups (hero, "The Hive" ecosystem, "Powered by the flywheel").
+Palette: warm paper #F8F1EA, ink #141414, muted #615D57, amber #C8881A (eyebrows, arcs, underlines), honey #F5B82E (logo, allocation).
+Type: Geist Sans. Display weight 680, tracking -0.04em. Ledes are large, muted, regular weight. Eyebrows are small amber caps (from the mockups).
+Shape: pill buttons (black primary, soft beige secondary), 1.75rem rounded cards with a soft warm shadow, hairline rules in #E6DDD2.
+Imagery: only the owner's glass-hexagon artwork (public/hero-cells.jpg, public/hive-network.jpg), colour-matched to the page and masked at the edges. No code-drawn 3D. The network's outer cells are labelled live: real tickers, or "Open" when no token is paired.
+Motion: hero copy and art settle in once; the hero art floats slowly; sections fade up once on arrival; flywheel arcs draw in; page changes use View Transitions (old page lifts and fades, new one settles). All off under reduced motion.
+Honesty rule: mockup sample values (24 tokens, 12.4 SOL, WAVE/STACK/PEAK/ORBIT) are never shown; the site prints real figures.

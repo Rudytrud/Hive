@@ -5,12 +5,12 @@ export function SplitBar() {
   const slot = (PROTOCOL.ecosystemSharePct / PROTOCOL.targets).toFixed(2).replace(/\.?0+$/, "");
   return (
     <figure>
-      <div className="flex h-16 w-full gap-px" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
-        <div className="flex items-center px-5 text-base font-bold text-ink" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "#f5b82e" }}>
+      <div className="flex h-16 w-full gap-1.5" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
+        <div className="flex items-center rounded-l-full rounded-r-xl px-7 text-base font-semibold text-ink" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "linear-gradient(180deg,#fbd062,#f5b82e)" }}>
           $HIVE {PROTOCOL.hiveSharePct}%
         </div>
         {Array.from({ length: PROTOCOL.targets }, (_, i) => (
-          <div key={i} className="flex flex-1 items-center justify-center border border-ink bg-transparent px-2 text-sm text-ink">
+          <div key={i} className={`flex flex-1 items-center justify-center border border-line bg-surface px-2 text-sm text-ink ${i === PROTOCOL.targets - 1 ? "rounded-l-xl rounded-r-full" : "rounded-xl"}`}>
             <span className="num">#{i + 1}</span>
             <span className="num ml-1.5 hidden text-muted sm:inline">{slot}%</span>
           </div>

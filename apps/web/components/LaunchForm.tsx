@@ -226,7 +226,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
         </div>
       </fieldset>
 
-      <aside className="h-fit border border-line bg-surface p-6 lg:sticky lg:top-24">
+      <aside className="card h-fit p-7 lg:sticky lg:top-28">
         <h2 className="text-base font-semibold">Summary</h2>
         <dl className="mt-4 grid gap-3 text-sm">
           {[

@@ -28,11 +28,11 @@ export function LogoMark({ size = 28, mono = false, className }: { size?: number
   );
 }
 
-export function Logo({ size = 38 }: { size?: number }) {
+export function Logo({ size = 44 }: { size?: number }) {
   return (
     <span className="inline-flex items-center gap-2.5 text-ink">
       <LogoMark size={size} />
-      <span className="text-[1.75rem] font-bold leading-none tracking-[-0.045em]">Hive</span>
+      <span className="text-[1.875rem] font-bold leading-none tracking-[-0.045em]">Hive</span>
     </span>
   );
 }

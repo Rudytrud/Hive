@@ -1,134 +1,149 @@
 import Link from "next/link";
 import { Arrow } from "@/components/Arrow";
-import { HeroComb } from "@/components/HeroComb";
-import { HomeJourney } from "@/components/HomeJourney";
+import { FlywheelDiagram } from "@/components/FlywheelDiagram";
+import { Network } from "@/components/Network";
+import { Reveal } from "@/components/Reveal";
 import { SplitBar } from "@/components/SplitBar";
 import { TokenTable } from "@/components/TokenTable";
-import { Empty, Figures, LoadError } from "@/components/ui";
-import { getStats, listTokens } from "@/lib/data";
+import { getStats, getVaultLamports, listTokens } from "@/lib/data";
 import { isLive } from "@/lib/env";
-import { big, compact, sol, TOKEN_DECIMALS } from "@/lib/format";
+import { sol } from "@/lib/format";
 
 export const revalidate = 30;
 
-const FLOW = ["Creator fees", "Buybacks", "Burns"];
-
 export default async function Home() {
-  const [stats, tokens] = await Promise.all([getStats(), listTokens({ sort: "rank", limit: 18 })]);
+  const [stats, tokens, vault] = await Promise.all([getStats(), listTokens({ sort: "rank", limit: 18 }), getVaultLamports()]);
   const rows = tokens.state === "ok" ? tokens.data : [];
   const s = stats.state === "ok" ? stats.data : null;
-  const unavailable = stats.state === "error";
-  const fig = (v: string) => (unavailable ? "Unavailable" : v);
+  const down = stats.state === "error";
+  const nextCycle = Math.min(3, rows.filter((t) => t.eligible).length);
+  const figures = [
+    { label: "Paired tokens", value: down ? "n/a" : String(s?.pairedTokens ?? 0) },
+    { label: "Treasury", value: vault === null ? (isLive ? "n/a" : sol(0n)) : sol(vault, 1) },
+    { label: "Tokens in next cycle", value: down ? "n/a" : String(nextCycle) },
+  ];
 
   return (
-    <>
-      <section className="shell flex min-h-[100svh] flex-col pt-[5.25rem]">
-        <div className="grid flex-1 items-center gap-6 py-10 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] lg:gap-4">
-          <div data-enter>
-            <h1 className="display text-[clamp(2.5rem,5.5vw,5.5rem)] leading-[0.98] lg:whitespace-nowrap">
+    <div className="overflow-x-clip">
+      {/* 1. Hero */}
+      <section className="relative flex min-h-[100svh] items-center pt-[5.5rem]">
+        {/* The artwork bleeds off the right and bottom edges, as in the mockup. */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 hidden w-[60%] lg:block" style={{ animation: "art-enter 1400ms cubic-bezier(0.16,1,0.3,1) 150ms both" }}>
+          <div className="absolute inset-0" style={{ animation: "art-float 9s ease-in-out infinite" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/hero-cells.jpg" alt="" width={1848} height={1564} fetchPriority="high" className="absolute bottom-0 right-[-3%] h-[86%] w-auto max-w-none [mask-image:linear-gradient(90deg,transparent,#000_24%),linear-gradient(180deg,transparent_4%,#000_22%)] [mask-composite:intersect]" />
+          </div>
+        </div>
+
+        <div className="shell relative">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/hero-cells.jpg" alt="" width={1848} height={1564} className="mx-auto mb-2 w-[92%] max-w-[26rem] [mask-image:radial-gradient(closest-side,#000_62%,transparent)] lg:hidden" style={{ animation: "art-enter 1200ms cubic-bezier(0.16,1,0.3,1) both" }} />
+          <div className="max-w-[52rem] pb-16 lg:pb-10" data-enter>
+            <h1 className="display text-[clamp(2.5rem,4.95vw,5.75rem)] leading-[1.02] lg:whitespace-nowrap">
               Independent tokens.
               <br />
               Collective growth.
             </h1>
-            <p className="mt-7 max-w-[34ch] text-[clamp(1.125rem,1.7vw,1.625rem)] leading-snug text-ink">Launch into a connected token ecosystem powered by buybacks and burns.</p>
-            <div className="mt-10 flex flex-wrap items-center gap-x-10 gap-y-3">
-              <Link href="/launch" className="btn btn-primary">
-                Launch a token <Arrow />
+            <p className="lede mt-8 max-w-[30ch] !text-[clamp(1.1875rem,1.95vw,2.125rem)] !leading-[1.25]">Launch into a connected Solana ecosystem powered by buybacks and burns.</p>
+            <div className="mt-11 flex flex-wrap items-center gap-4">
+              <Link href="/launch" className="btn btn-primary min-h-[4rem] px-10 text-[1.1875rem]">
+                Launch Token <Arrow size={26} />
               </Link>
-              <Link href="/explore" className="link-cta">
+              <Link href="/explore" className="btn btn-quiet min-h-[4rem] px-10 text-[1.1875rem]">
                 Explore the Hive
               </Link>
             </div>
           </div>
-          <div className="order-first lg:order-none">
-            <HeroComb />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-t border-ink py-6">
-          <ol className="flex flex-wrap items-center gap-x-[clamp(0.6rem,3.4vw,3.5rem)] gap-y-2 text-[clamp(0.9375rem,1.5vw,1.375rem)] font-semibold tracking-[-0.02em]">
-            {FLOW.map((step, i) => (
-              <li key={step} className="flex items-center gap-[clamp(0.6rem,3.4vw,3.5rem)]">
-                {step}
-                {i < FLOW.length - 1 && <Arrow />}
-              </li>
-            ))}
-          </ol>
-          <div className="flex items-center gap-8 lg:border-l lg:border-ink lg:py-2 lg:pl-[clamp(2rem,10vw,11rem)]">
-            <span className="rounded-[0.3rem] bg-honey px-4 py-2 text-sm font-bold uppercase tracking-[0.08em] text-ink">{isLive ? "Live" : "Prelaunch"}</span>
-          </div>
         </div>
       </section>
 
-      <HomeJourney tokens={rows.slice(0, 6).map((t) => ({ mint: t.mint, symbol: t.symbol ?? "?", name: t.name ?? "Unnamed" }))} />
+      {/* 2. Ecosystem */}
+      <section className="shell grid items-center gap-12 py-[clamp(5rem,12vh,9rem)] lg:min-h-[100svh] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1fr)]" aria-labelledby="ecosystem">
+        <Reveal>
+          <p className="eyebrow">Ecosystem</p>
+          <h2 id="ecosystem" className="display mt-8 text-[clamp(2.75rem,6.2vw,6.5rem)] leading-[0.98]">
+            The Hive
+          </h2>
+          <p className="lede mt-8 max-w-[26ch]">A connected ecosystem of tokens where trading activity powers buybacks and burns across the network.</p>
+          <dl className="mt-12 flex flex-wrap gap-y-6">
+            {figures.map((f, i) => (
+              <div key={f.label} className={`flex flex-col-reverse gap-2 pr-[clamp(1.25rem,3vw,2.5rem)] ${i > 0 ? "border-l border-line pl-[clamp(1.25rem,3vw,2.5rem)]" : ""}`}>
+                <dt className="max-w-[9rem] text-[0.8125rem] font-medium uppercase leading-snug tracking-[0.12em] text-muted">{f.label}</dt>
+                <dd className="num text-[clamp(1.5rem,2.3vw,2.25rem)] font-bold leading-none tracking-[-0.03em]">{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+          {!isLive && <p className="mt-5 max-w-[40ch] text-[0.9375rem] text-muted">Real figures. $HIVE has not launched yet, so they are zero and every cell is open.</p>}
+          <Link href="/explore" className="btn btn-primary mt-10 min-h-[3.75rem] px-9 text-[1.125rem]">
+            Explore the ecosystem <Arrow />
+          </Link>
+        </Reveal>
+        <Reveal delay={140}>
+          <Network tokens={rows.slice(0, 4).map((t) => ({ mint: t.mint, symbol: t.symbol ?? "?" }))} />
+        </Reveal>
+      </section>
 
-      <div className="relative z-10 border-t border-ink bg-page">
-        <section className="shell pb-10 pt-24" aria-labelledby="ledger">
-          <div className="grid gap-8 lg:grid-cols-[1fr_1.1fr] lg:items-end">
-            <h2 id="ledger" className="display text-[clamp(2.25rem,4.6vw,4rem)] leading-[0.98]">
-              The record, as it stands.
-            </h2>
-            <p className="max-w-[50ch] text-[1.125rem] leading-relaxed text-[#3a362f]">
-              {isLive ? "Read from the chain and the index. Every figure links back to transactions on the Activity page." : "$HIVE has not launched, so nothing has happened on-chain. These are real values, and they are zero."}
-            </p>
-          </div>
-          <div className="mt-12">
-            <Figures
-              items={[
-                { label: "Tokens in the Hive", value: fig(String(s?.pairedTokens ?? 0)) },
-                { label: "Creator fees collected", value: fig(sol(big(s?.feesCollectedLamports) ?? 0n)) },
-                { label: "Treasury spent", value: fig(sol(big(s?.spentLamports) ?? 0n)) },
-                { label: "$HIVE burned", value: fig(compact(big(s?.hiveBurned) ?? 0n, TOKEN_DECIMALS)) },
-                { label: "Paired tokens burned", value: fig(compact(big(s?.ecosystemBurned) ?? 0n, TOKEN_DECIMALS)) },
-                { label: "Cycles completed", value: fig(String(s?.cycles ?? 0)) },
-              ]}
-            />
-          </div>
-        </section>
+      {/* 3. Mechanism */}
+      <section className="shell grid items-center gap-12 py-[clamp(5rem,12vh,9rem)] lg:min-h-[100svh] lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1fr)]" aria-labelledby="mechanism">
+        <Reveal>
+          <p className="eyebrow">The mechanism</p>
+          <h2 id="mechanism" className="display mt-10 text-[clamp(2.5rem,5.4vw,5.5rem)] leading-[1.02]">
+            Powered by the flywheel
+          </h2>
+          <p className="lede mt-9 max-w-[32ch]">Trading activity generates fees, which fuel an automated cycle of buybacks and burns for $HIVE and top ecosystem tokens.</p>
+          <Link href="/flywheel" className="link-cta mt-12">
+            Learn how it works <Arrow />
+          </Link>
+        </Reveal>
+        <Reveal delay={140}>
+          <FlywheelDiagram />
+        </Reveal>
+      </section>
 
-        <section className="shell py-20" aria-labelledby="split">
-          <h2 id="split" className="display mb-8 text-[clamp(1.875rem,3.4vw,2.75rem)] leading-tight">
-            Where each cycle&apos;s budget goes.
+      {/* 4. Allocation */}
+      <section className="shell py-[clamp(4rem,10vh,8rem)]" aria-labelledby="split">
+        <Reveal>
+          <p className="eyebrow">Allocation</p>
+          <h2 id="split" className="display mb-12 mt-8 max-w-[18ch] text-[clamp(2.25rem,4.4vw,4.25rem)] leading-[1.03]">
+            Half to $HIVE. Half to the top three.
           </h2>
           <SplitBar />
-        </section>
+        </Reveal>
+      </section>
 
+      {rows.length > 0 && (
         <section className="shell py-16" aria-labelledby="in-hive">
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-            <h2 id="in-hive" className="display text-[clamp(1.875rem,3.4vw,2.75rem)] leading-tight">
-              In the Hive.
-            </h2>
-            <Link href="/explore" className="link-cta min-h-0 pb-1 [background-position:0_100%]">
-              See all tokens
-            </Link>
-          </div>
-          {tokens.state === "error" ? (
-            <LoadError message={tokens.message} />
-          ) : rows.length === 0 ? (
-            <Empty
-              title="No tokens are paired to $HIVE yet"
-              body={isLive ? "Be the first. A token launched here trades against $HIVE from its first block." : "Paired tokens appear here once $HIVE launches and token creation opens."}
-              action={{ href: "/launch", label: isLive ? "Launch a token" : "See how launching will work" }}
-            />
-          ) : (
-            <TokenTable tokens={rows.slice(0, 8)} compactView />
-          )}
-        </section>
-
-        <section className="shell py-24">
-          <div className="grid items-end gap-10 border-t border-ink pt-16 lg:grid-cols-[1.3fr_auto]">
-            <h2 className="display text-[clamp(2.5rem,5.6vw,5rem)] leading-[0.96]">Add a cell to the comb.</h2>
-            <div className="flex flex-wrap items-center gap-x-10 gap-y-3">
-              <Link href="/launch" className="btn btn-primary">
-                Launch a token <Arrow />
+          <Reveal>
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+              <h2 id="in-hive" className="display text-[clamp(2rem,3.6vw,3.25rem)] leading-tight">
+                In the Hive
+              </h2>
+              <Link href="/explore" className="link-cta !text-base">
+                See all tokens <Arrow size={18} />
               </Link>
-              <Link href="/proof" className="link-cta">
+            </div>
+            <TokenTable tokens={rows.slice(0, 8)} compactView />
+          </Reveal>
+        </section>
+      )}
+
+      {/* 5. Close */}
+      <section className="shell pb-10 pt-[clamp(4rem,10vh,8rem)]">
+        <Reveal>
+          <div className="card flex flex-col items-center px-6 py-[clamp(4rem,9vw,7.5rem)] text-center">
+            <h2 className="display max-w-[14ch] text-[clamp(2.5rem,6vw,5.75rem)] leading-[0.98]">Add your token to the Hive.</h2>
+            <p className="lede mt-7 max-w-[36ch]">Paired to $HIVE from its first trade. You sign in your own wallet.</p>
+            <div className="mt-11 flex flex-wrap items-center justify-center gap-4">
+              <Link href="/launch" className="btn btn-primary min-h-[3.75rem] px-9 text-[1.125rem]">
+                Launch Token <Arrow />
+              </Link>
+              <Link href="/proof" className="btn btn-quiet min-h-[3.75rem] px-9 text-[1.125rem]">
                 Verify the protocol
               </Link>
             </div>
           </div>
-        </section>
-      </div>
-    </>
+        </Reveal>
+      </section>
+    </div>
   );
 }

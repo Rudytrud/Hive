@@ -16,7 +16,7 @@ export default function Launch() {
       />
       <div className="shell pb-8">
         {blockers.length > 0 && (
-          <div className="mb-10 border border-line bg-surface px-6 py-5">
+          <div className="card mb-10 px-7 py-6">
             <h2 className="text-base font-semibold">Launching opens when $HIVE is live</h2>
             <p className="mt-2 max-w-[68ch] text-[0.9375rem] leading-relaxed text-muted">
               A token can only be paired to $HIVE after $HIVE exists on-chain. The form below is the real one, shown so you can see what launching involves. It is switched off until then.

@@ -51,11 +51,11 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
           {shortAddress(address)}
         </button>
         {open && (
-          <div role="menu" className="absolute right-0 z-50 mt-2 w-56 border border-line bg-surface p-1 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
+          <div role="menu" className="absolute right-0 z-50 mt-2 w-56 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
             <button
               role="menuitem"
               type="button"
-              className="flex min-h-11 w-full items-center px-3 text-left text-sm hover:bg-raised"
+              className="flex min-h-11 w-full items-center px-3 text-left text-sm rounded-xl hover:bg-raised"
               onClick={async () => {
                 await navigator.clipboard.writeText(address);
                 setCopied(true);
@@ -67,7 +67,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
             <button
               role="menuitem"
               type="button"
-              className="flex min-h-11 w-full items-center px-3 text-left text-sm hover:bg-raised"
+              className="flex min-h-11 w-full items-center px-3 text-left text-sm rounded-xl hover:bg-raised"
               onClick={() => {
                 setOpen(false);
                 void disconnect();
@@ -85,7 +85,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
     <div ref={ref} className={`relative ${width}`}>
       <button
         type="button"
-        className={`btn btn-quiet ${width}`}
+        className={`btn btn-primary ${width}`}
         aria-expanded={open}
         disabled={connecting}
         onClick={() => {
@@ -93,10 +93,10 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
           setOpen((v) => !v);
         }}
       >
-        {connecting ? "Connecting…" : "Connect wallet"}
+        {connecting ? "Connecting…" : "Connect Wallet"}
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-line bg-surface p-1 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
+        <div role="menu" className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-line bg-surface p-1.5 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
           {installed.length === 0 ? (
             <p className="px-3 py-3 text-sm leading-relaxed text-muted">
               No Solana wallet found in this browser. Install{" "}
@@ -115,7 +115,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
                 key={w.adapter.name}
                 role="menuitem"
                 type="button"
-                className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm hover:bg-raised"
+                className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm rounded-xl hover:bg-raised"
                 onClick={() => {
                   setOpen(false);
                   pending.current = true;
@@ -131,7 +131,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
         </div>
       )}
       {error && (
-        <p role="alert" className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-danger/50 bg-surface px-3 py-2 text-sm text-ink">
+        <p role="alert" className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] rounded-xl border border-danger/50 bg-surface px-3 py-2 text-sm text-ink">
           {error}
         </p>
       )}
