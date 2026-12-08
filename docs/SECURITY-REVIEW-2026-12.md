@@ -43,3 +43,23 @@ Line numbers refer to `lib.rs` at `00525ca`.
 The PDA seeds and stored bumps bind the singleton config, vault, and indexed cycles. With a 5,000 bps HIVE allocation and three slots, `split` divides the ecosystem share evenly using integer arithmetic and assigns the remainder to HIVE. Empty slots follow the configured carry policy, and the resulting allocation stays within the committed budget. The guardian/admin pause and two-step admin acceptance checks match the documented roles. Loader upgrade authority can replace those checks, as the security document states. [lib.rs:93](../programs/hive-vault/src/lib.rs:93), [lib.rs:398](../programs/hive-vault/src/lib.rs:398), [lib.rs:622](../programs/hive-vault/src/lib.rs:622), [docs/SECURITY.md:22](../docs/SECURITY.md:22)
 
 This was a static review of the working tree and the pinned Pump SDK IDLs, cross-checked against Pump’s public documentation. I did not run cluster transactions or modify files.
+## Fix status
+
+| Finding | Status |
+| --- | --- |
+| 1. Initialization | The singleton initializer must sign as the upgrade authority recorded in the vault program's linked ProgramData. Initialization rejects HIVE mint freeze authority and the Token-2022 extensions listed below. |
+| 2. Wrapped SOL cap | Both buys require the canonical legacy SPL wSOL ATA and measure native SOL plus its token balance. PumpSwap HIVE buys wrap the per-call maximum inside the instruction. Target buys debit the HIVE earmark and reject wSOL loss. Native SOL may cover two newly created canonical Pump fee-recipient ATAs, capped at the rent-exempt minimum for a standard token account per ATA and charged to the target leg's SOL limit. |
+| 3. Other vault tokens | Both routes bind the user, base and quote mints, canonical user ATAs, and canonical market. The vault appears once and signs only in the user role. Buys check output deltas and preserve the vault's native rent floor. |
+| 4. Route allowlist | The program accepts two fixed program and discriminator pairs, each with fixed data and account lengths. Curve completion determines route eligibility and governance can disable PumpSwap. |
+| 5. Burns | Both burns require the canonical vault account for the mint and token program. Target burn credit equals the outstanding tracked purchase. Excess child tokens remain in the vault. |
+| 6. Partial fills | The existing keeper fix handles unspent earmarks. The on-chain reassignment path remains available to the keeper and becomes permissionless at timeout. |
+| 7. Early finalization | Only the keeper can finalize before the timeout. After timeout, any signer can finalize a settled cycle. |
+| 8. Unrecoverable cycles | After timeout, the admin can abandon a cycle. The event records outstanding HIVE and child liabilities. Abandonment moves no funds and credits no burns. Later cycles can earmark the remaining HIVE again. Child tokens left by an abandoned cycle stay in the vault outside later cycles' burn accounting. |
+| 9. Price protection | Commits snapshot effective reserves from canonical markets. Buys limit upward spot-price movement and require output based on live reserves and measured input. The commit snapshot is a market spot observation. The keeper still controls commit timing, and these guards provide no independent oracle or TWAP. |
+| 10. Unwrap | Any caller can close the canonical wSOL ATA to the vault, including while a cycle is open or the vault is paused. |
+
+Mint validation rejects freeze authorities and the Token-2022 extensions PermanentDelegate, TransferHook, TransferFeeConfig, NonTransferable, and DefaultAccountState.
+
+Commit accounts are ordered HIVE first, then the targets in instruction order. Supply the mint and its Pump curve for each asset. Immediately after a completed curve, supply the canonical PumpSwap pool and its recorded base and quote token accounts. Each buy also receives the Pump curve separately to verify completion, including when the CPI uses PumpSwap.
+
+Config, PendingConfig, and Cycle use new serialized layouts. Existing accounts require migration or fresh initialization under a new deployment before these instructions can use the new state. The keeper offsets for the new layouts are published in the spec's `offsets.txt`.

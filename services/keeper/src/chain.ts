@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { OnlinePumpAmmSdk, buyQuoteInput, canonicalPumpPoolPda as ammCanonicalPool } from "@pump-fun/pump-sdk/swap";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import bs58 from "bs58";
@@ -9,12 +10,16 @@ import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./in
 
 /**
  * Real Solana client for the keeper.
- * STATUS: compiles against the official SDK; NOT yet run against a cluster or the deployed program.
- * Buys are implemented for coins still on their bonding curve. A coin that has migrated to
- * PumpSwap throws PumpSwapNotImplemented, which the keeper treats as "cannot buy" (the earmarked
- * $HIVE is burned instead). The PumpSwap leg is an open item in docs/RESEARCH.md.
+ * Buys route through the Pump bonding curve (`buy_v2`) while a coin's curve is live and through its
+ * canonical PumpSwap pool (`buy_exact_quote_in_v2`) once the curve is complete and migrated. The
+ * vault program pins both routes, validates every forwarded account and enforces caps and price
+ * bounds on-chain; the keeper only picks the route and the amounts.
+ * A coin whose curve is complete but has no canonical pool yet throws PumpSwapNotImplemented
+ * (kept name for compatibility), which the keeper treats as "cannot buy" (earmark burned instead).
  */
 export class PumpSwapNotImplemented extends Error {}
+/** Byte offsets of the vault's Config account (see programs/hive-vault tests: keeper_byte_offsets_match_the_account_layout). */
+export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, cycleCount: 542, openCycle: 550, lastCycleTs: 551 } as const;
 
 const ix8 = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
 const u64 = (v: bigint) => {
@@ -28,6 +33,7 @@ const meta = (pubkey: PublicKey, isWritable = false, isSigner = false): AccountM
 export class SolanaChainClient implements ChainClient {
   private conn: Connection;
   private sdk: OnlinePumpSdk;
+  private amm: OnlinePumpAmmSdk;
   readonly config: PublicKey;
   readonly vaultPda: PublicKey;
 
@@ -40,6 +46,7 @@ export class SolanaChainClient implements ChainClient {
   constructor(rpcUrl: string, private program: PublicKey, private hiveMint: PublicKey, private keeper: Keypair, private slippagePct: number, private lookupTable?: PublicKey) {
     this.conn = new Connection(rpcUrl, "confirmed");
     this.sdk = new OnlinePumpSdk(this.conn);
+    this.amm = new OnlinePumpAmmSdk(this.conn);
     this.config = PublicKey.findProgramAddressSync([Buffer.from("config")], program)[0];
     this.vaultPda = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], program)[0];
   }
@@ -65,15 +72,15 @@ export class SolanaChainClient implements ChainClient {
     const [cfg, lamports, rent] = await Promise.all([this.conn.getAccountInfo(this.config), this.conn.getBalance(this.vaultPda), this.conn.getMinimumBalanceForRentExemption(0)]);
     if (!cfg) throw new Error("hive-vault config account not found: is the program initialized?");
     const d = cfg.data;
-    const cycleCount = Number(d.readBigUInt64LE(601));
-    const open = d[609] === 1;
+    const cycleCount = Number(d.readBigUInt64LE(CONFIG_OFFSETS.cycleCount));
+    const open = d[CONFIG_OFFSETS.openCycle] === 1;
     const { ata } = await this.hiveAta();
     const hive = await this.conn.getTokenAccountBalance(ata).catch(() => null);
     return {
-      paused: d[168] === 1,
+      paused: d[CONFIG_OFFSETS.paused] === 1,
       openCycleId: open ? cycleCount - 1 : null,
       nextCycleId: cycleCount,
-      lastCycleTs: Number(d.readBigInt64LE(610)),
+      lastCycleTs: Number(d.readBigInt64LE(CONFIG_OFFSETS.lastCycleTs)),
       availableLamports: BigInt(Math.max(0, lamports - rent)),
       hiveBalance: BigInt(hive?.value.amount ?? "0"),
     };
@@ -179,10 +186,48 @@ export class SolanaChainClient implements ChainClient {
   }
 
   async canBuyHive(): Promise<boolean> {
-    const curve = PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), this.hiveMint.toBuffer()], PUMP_PROGRAM_ID)[0];
+    const m = await this.market(this.hiveMint, NATIVE_MINT);
+    if (!m) return false;
+    if (!m.complete) return true;
+    const cfg = await this.conn.getAccountInfo(this.config);
+    return !!m.pool && !!cfg && cfg.data[CONFIG_OFFSETS.pumpswapEnabled] === 1;
+  }
+
+  private curvePda(mint: PublicKey) {
+    return PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), mint.toBuffer()], PUMP_PROGRAM_ID)[0];
+  }
+
+  /**
+   * Where a coin trades: its curve while live; once complete, its canonical PumpSwap pool
+   * (index 0, created by Pump's migrate, quote = the curve's quote mint).
+   */
+  private async market(mint: PublicKey, quote: PublicKey): Promise<{ curve: PublicKey; complete: boolean; pool?: PublicKey; poolBase?: PublicKey; poolQuote?: PublicKey } | null> {
+    const curve = this.curvePda(mint);
     const info = await this.conn.getAccountInfo(curve);
+    if (!info) return null;
     // BondingCurve.complete is the byte after five u64 reserves/supply fields (offset 8 + 40 = 48).
-    return !!info && info.data[48] === 0;
+    const complete = info.data[48] === 1;
+    if (!complete) return { curve, complete };
+    const pool = ammCanonicalPool(mint, quote);
+    const p = await this.conn.getAccountInfo(pool);
+    if (!p || !p.owner.equals(PUMP_AMM_PROGRAM_ID)) return { curve, complete };
+    return { curve, complete, pool, poolBase: new PublicKey(p.data.subarray(139, 171)), poolQuote: new PublicKey(p.data.subarray(171, 203)) };
+  }
+
+  /** commit_targets remaining accounts for one coin: [mint, curve] (+ [pool, pool_base, pool_quote] when complete). */
+  private async marketKeys(mint: PublicKey, quote: PublicKey): Promise<AccountMeta[]> {
+    const m = await this.market(mint, quote);
+    if (!m) throw new Error(`${mint.toBase58()} has no Pump curve`);
+    const keys = [meta(mint), meta(m.curve)];
+    if (m.complete) {
+      if (!m.pool) throw new PumpSwapNotImplemented(`${mint.toBase58()} curve is complete but its PumpSwap pool does not exist yet`);
+      keys.push(meta(m.pool), meta(m.poolBase!), meta(m.poolQuote!));
+    }
+    return keys;
+  }
+
+  private wsolAta() {
+    return getAssociatedTokenAddressSync(NATIVE_MINT, this.vaultPda, true, TOKEN_PROGRAM_ID);
   }
 
   async collectFees(onSigned: OnSigned): Promise<string | null> {
@@ -212,41 +257,77 @@ export class SolanaChainClient implements ChainClient {
       meta(ata),
       meta(this.cyclePda(v.nextCycleId), true),
       meta(SystemProgram.programId),
-      ...mints.map((m) => meta(PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), m.toBuffer()], PUMP_PROGRAM_ID)[0])),
+      ...(await this.marketKeys(this.hiveMint, NATIVE_MINT)),
+      ...(await Promise.all(mints.map((m) => this.marketKeys(m, this.hiveMint)))).flat(),
     ];
     // The vault's $HIVE account must exist before the first commit; the keeper pays its rent.
     const ensure = createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, this.vaultPda, this.hiveMint, tokenProgram);
     return this.send([ensure, { programId: this.program, keys, data }], onSigned);
   }
 
-  /** Builds a Pump curve buy with the vault as the buyer and returns the raw buy instruction. */
-  private async curveBuy(mint: PublicKey, quoteAmount: bigint): Promise<{ buy: TransactionInstruction; minOut: bigint; ata: PublicKey; tokenProgram: PublicKey }> {
+  /**
+   * Builds the venue buy with the vault as the buyer: Pump `buy_v2` while the curve is live, the
+   * canonical PumpSwap pool's `buy_exact_quote_in_v2` once migrated. Returns only the venue
+   * instruction; the vault program wraps SOL itself for PumpSwap $HIVE buys.
+   */
+  private async venueBuy(mint: PublicKey, quote: PublicKey, quoteAmount: bigint): Promise<{ buy: TransactionInstruction; minOut: bigint; ata: PublicKey; tokenProgram: PublicKey; curve: PublicKey }> {
     const tokenProgram = (await this.conn.getAccountInfo(mint))!.owner;
-    const state = await this.sdk.fetchBuyState(mint, this.vaultPda, tokenProgram);
-    if (state.bondingCurve.complete) throw new PumpSwapNotImplemented(`${mint.toBase58()} has migrated to PumpSwap`);
-    const [global, feeConfig] = await Promise.all([this.sdk.fetchGlobal(), this.sdk.fetchFeeConfig()]);
+    const ata = getAssociatedTokenAddressSync(mint, this.vaultPda, true, tokenProgram);
+    const m = await this.market(mint, quote);
+    if (!m) throw new Error(`${mint.toBase58()} has no Pump curve`);
     const spend = new BN(quoteAmount.toString());
+    if (m.complete) {
+      if (!m.pool) throw new PumpSwapNotImplemented(`${mint.toBase58()} curve is complete but its PumpSwap pool does not exist yet`);
+      const cfg = await this.conn.getAccountInfo(this.config);
+      if (!cfg || cfg.data[CONFIG_OFFSETS.pumpswapEnabled] !== 1) throw new PumpSwapNotImplemented("PumpSwap route is disabled in the vault params");
+      const quoteProgram = (await this.conn.getAccountInfo(quote))!.owner;
+      const state = await this.amm.swapSolanaState(m.pool, this.vaultPda, ata, getAssociatedTokenAddressSync(quote, this.vaultPda, true, quoteProgram));
+      const { base } = buyQuoteInput({
+        quote: spend, slippage: this.slippagePct, baseReserve: state.poolBaseAmount, quoteReserve: state.poolQuoteAmount,
+        virtualQuoteReserves: state.pool.virtualQuoteReserves, globalConfig: state.globalConfig, baseMintAccount: state.baseMintAccount,
+        baseMint: state.baseMint, coinCreator: state.pool.coinCreator, creator: state.pool.creator, feeConfig: state.feeConfig,
+        quoteMint: state.pool.quoteMint, isMayhemMode: state.pool.isMayhemMode, creatorFeeBps: state.pool.creatorFeeBps,
+        quoteTransferFee: state.quoteTransferFee, tradeV2: true,
+      });
+      const out = BigInt(base.toString());
+      const minOut = (out * BigInt(100 - this.slippagePct)) / 100n;
+      const ixs = await this.amm.buyExactQuoteInV2Instructions(state, spend, new BN(minOut.toString()));
+      const buy = ixs.filter((i) => i.programId.equals(PUMP_AMM_PROGRAM_ID)).at(-1);
+      if (!buy) throw new Error("SDK returned no PumpSwap buy instruction");
+      return { buy, minOut, ata, tokenProgram, curve: m.curve };
+    }
+    const state = await this.sdk.fetchBuyState(mint, this.vaultPda, tokenProgram);
+    const [global, feeConfig] = await Promise.all([this.sdk.fetchGlobal(), this.sdk.fetchFeeConfig()]);
     const amount = getBuyTokenAmountFromSolAmount({ global, feeConfig, mintSupply: state.bondingCurve.tokenTotalSupply, bondingCurve: state.bondingCurve, amount: spend, quoteMint: state.quoteMint });
     const ixs = await PUMP_SDK.buyV2Instructions({ global, bondingCurveAccountInfo: state.bondingCurveAccountInfo, bondingCurve: state.bondingCurve, associatedUserAccountInfo: state.associatedUserAccountInfo, mint, user: this.vaultPda, amount, quoteAmount: spend, slippage: this.slippagePct, tokenProgram, quoteTokenProgram: state.quoteTokenProgram });
     const buy = ixs.filter((i) => i.programId.equals(PUMP_PROGRAM_ID)).at(-1);
     if (!buy) throw new Error("SDK returned no Pump buy instruction");
     const out = BigInt(amount.toString());
-    return { buy, minOut: (out * BigInt(100 - this.slippagePct)) / 100n, ata: getAssociatedTokenAddressSync(mint, this.vaultPda, true, tokenProgram), tokenProgram };
+    return { buy, minOut: (out * BigInt(100 - this.slippagePct)) / 100n, ata, tokenProgram, curve: m.curve };
   }
   /** The vault is a PDA: it signs inside the program, so it must not be marked as a transaction signer. */
   private forwardKeys(buy: TransactionInstruction): AccountMeta[] {
     return buy.keys.map((k) => (k.pubkey.equals(this.vaultPda) ? { ...k, isSigner: false } : k));
+  }
+  /** Every buy measures the vault's canonical wSOL account, so it must exist (keeper pays rent once). */
+  private async ensureWsol(): Promise<PublicKey> {
+    const wsol = this.wsolAta();
+    await this.ensureAta(wsol, NATIVE_MINT, TOKEN_PROGRAM_ID);
+    return wsol;
   }
 
   async buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null> {
     if (maxLamports === 0n) return null;
     // Spend a little under the cap so price movement inside the slippage band still fits the on-chain budget.
     const spend = (maxLamports * 100n) / BigInt(100 + this.slippagePct);
-    const { buy, minOut, ata, tokenProgram } = await this.curveBuy(this.hiveMint, spend);
-    const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxLamports), u64(minOut), vecU8(buy.data)]);
-    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(this.program) /* vault_wsol: None */, meta(buy.programId), ...this.forwardKeys(buy)];
+    const { buy, minOut, ata, tokenProgram, curve } = await this.venueBuy(this.hiveMint, NATIVE_MINT, spend);
+    // PumpSwap: the program wraps exactly max_sol into wSOL before the CPI, so pass the spend as max.
+    const maxSol = buy.programId.equals(PUMP_AMM_PROGRAM_ID) ? spend : maxLamports;
+    const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxSol), u64(minOut), vecU8(buy.data)]);
     await this.ensureAta(ata, this.hiveMint, tokenProgram);
-    await this.prefundBuyAccounts(buy, [this.hiveMint]);
+    const wsol = await this.ensureWsol();
+    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(SystemProgram.programId), ...this.forwardKeys(buy)];
+    await this.prefundBuyAccounts(buy, [this.hiveMint, NATIVE_MINT]);
     return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }
 
@@ -256,12 +337,13 @@ export class SolanaChainClient implements ChainClient {
     if (!cy) throw new Error("cycle not found");
     const mint = new PublicKey(cy.targets[index]);
     const spend = (maxHive * 100n) / BigInt(100 + this.slippagePct);
-    const { buy, minOut, ata, tokenProgram } = await this.curveBuy(mint, spend);
+    const { buy, minOut, ata, tokenProgram, curve } = await this.venueBuy(mint, this.hiveMint, spend);
     const hive = await this.hiveAta();
     const solAllowance = cy.slotSolBudget - cy.solSpentTarget[index] < 5_000_000n ? cy.slotSolBudget - cy.solSpentTarget[index] : 5_000_000n;
     const data = Buffer.concat([ix8("buy_target"), Buffer.from([index]), u64(maxHive), u64(solAllowance), u64(minOut), vecU8(buy.data)]);
-    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(buy.programId), ...this.forwardKeys(buy)];
     await this.ensureAta(ata, mint, tokenProgram);
+    const wsol = await this.ensureWsol();
+    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), ...this.forwardKeys(buy)];
     await this.prefundBuyAccounts(buy, [mint, this.hiveMint]);
     return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }
@@ -288,7 +370,7 @@ export class SolanaChainClient implements ChainClient {
   }
 
   finalize(cycleId: number, onSigned: OnSigned): Promise<string> {
-    return this.send([{ programId: this.program, keys: [meta(this.config, true), meta(this.cyclePda(cycleId), true)], data: ix8("finalize_cycle") }], onSigned);
+    return this.send([{ programId: this.program, keys: [meta(this.keeper.publicKey, false, true), meta(this.config, true), meta(this.cyclePda(cycleId), true)], data: ix8("finalize_cycle") }], onSigned);
   }
 }
 export { PUMP_AMM_PROGRAM_ID };

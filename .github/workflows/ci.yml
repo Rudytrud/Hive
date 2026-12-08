@@ -1,5 +1,9 @@
 name: ci
 on: [push, pull_request]
+
+env:
+  SOLANA_VERSION: v2.2.14
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,5 +16,31 @@ jobs:
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm build
+
+      # On-chain program: the LiteSVM tests load compiled .so files, so build them first.
       - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Solana CLI (cargo-build-sbf + platform tools)
+        id: solana-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ runner.os }}-${{ env.SOLANA_VERSION }}
+      - name: Install Solana CLI
+        if: steps.solana-cache.outputs.cache-hit != 'true'
+        run: sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+      - run: echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Cache cargo + build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            tests/programs/*/target
+          key: cargo-sbf-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'programs/**/*.rs', 'tests/programs/**/*.rs', '**/Cargo.toml') }}
+          restore-keys: cargo-sbf-${{ runner.os }}-
+      - name: Build program and test mocks (.so)
+        run: ./scripts/build-sbf.sh
       - run: cargo test -p hive-vault
