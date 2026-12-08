@@ -27,6 +27,8 @@ import BN from "bn.js";
 import { SolanaChainClient } from "../src/chain";
 import { confirmByPolling } from "../src/confirm";
 
+const SAMPLE_SPACING = 20;
+const MIN_SAMPLES = 3;
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const SOL = 1_000_000_000n;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -163,8 +165,14 @@ async function main() {
       i64(600n), // 10 min cycle timeout
       Buffer.from([1]), // PumpSwap route enabled
       Buffer.from(new Uint16Array([1000]).buffer), // max 10% under the live-reserve quote (fees included)
-      Buffer.from(new Uint16Array([2000]).buffer), // max 20% price rise since commit
+      Buffer.from(new Uint16Array([2000]).buffer), // max 20% price rise since commit (and vs the sample median)
       ...Array.from({ length: 8 }, () => Buffer.alloc(32)),
+      i64(BigInt(SAMPLE_SPACING)), // keeper price samples at least 20 s apart
+      Buffer.from([MIN_SAMPLES]), // commit needs 3 samples...
+      i64(600n), // ...taken within the last 10 min
+      u64(SOL), // $HIVE market must hold >= 1 SOL of (virtual) quote reserve
+      u64(1_000_000n), // a target market must hold >= 1 $HIVE (6 decimals) of quote reserve
+      Buffer.from(new Uint16Array([2500]).buffer), // one buy may spend at most 25% of the quote reserve
     ]);
     const data = Buffer.concat([ix8("initialize"), params]);
     const programData = PublicKey.findProgramAddressSync([program.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0];
@@ -226,6 +234,14 @@ async function runCycle(chain: SolanaChainClient, childMint: PublicKey): Promise
     if (wait > 0) {
       console.log(`waiting ${wait}s for the minimum cycle interval`);
       await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+    // commit_targets checks the live price against the median of keeper-recorded samples (record_price).
+    for (let n = 0; n < 20; n++) {
+      const missing = await chain.missingSamples([chain.hiveMintKey.toBase58(), childMint.toBase58()]);
+      if (missing.length === 0) break;
+      const recorded = await chain.recordPrices(missing);
+      console.log(`record_price ${recorded.map((m) => m.slice(0, 6)).join(", ") || "(spacing not elapsed)"}; still short: ${missing.length}`);
+      await new Promise((r) => setTimeout(r, (SAMPLE_SPACING + 1) * 1000));
     }
     console.log("commit_targets");
     await chain.commitTargets(randomBytes(32).toString("hex"), [childMint.toBase58()], log);

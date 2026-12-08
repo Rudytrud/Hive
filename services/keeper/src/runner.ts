@@ -95,6 +95,7 @@ export function createKeeper(env: KeeperEnv, keeper: Keypair, log: (event: strin
         // buyback raise its own rank next cycle.
         buildSnapshot: (slot) => buildSnapshot(db, env.NEXT_PUBLIC_HIVE_MINT!, slot, [chain.vaultPda.toBase58(), keeper.publicKey.toBase58()]),
         log,
+        hiveMint: env.NEXT_PUBLIC_HIVE_MINT!,
         sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, cap))),
       };
       return tick(deps);

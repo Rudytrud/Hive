@@ -9,7 +9,10 @@ use anchor_lang::solana_program::{
     system_program,
 };
 use anchor_lang::{InstructionData, ToAccountMetas};
-use anchor_spl::associated_token::get_associated_token_address;
+use anchor_spl::associated_token::{
+    get_associated_token_address, get_associated_token_address_with_program_id,
+};
+use anchor_spl::token_2022::spl_token_2022;
 use anchor_spl::token::spl_token;
 use hive_vault::{accounts as acc, instruction as ix, Cycle, HiveError, Params, MAIN_LEG};
 use litesvm::LiteSVM;
@@ -143,6 +146,12 @@ fn params(keeper: Pubkey, guardian: Pubkey) -> Params {
         max_slippage_bps: 2_000,
         max_price_move_bps: 5_000,
         blocklist: [Pubkey::default(); 8],
+        sample_spacing: 10,
+        min_samples: 0,
+        sample_window: 60,
+        min_sol_liquidity: 0,
+        min_hive_liquidity: 0,
+        max_impact_bps: 10_000,
     }
 }
 
@@ -230,6 +239,10 @@ impl Env {
     fn initialize(&mut self, signer: &Keypair, pumpswap: bool) -> std::result::Result<(), String> {
         let mut p = params(self.keeper.pubkey(), self.guardian.pubkey());
         p.pumpswap_enabled = pumpswap;
+        self.initialize_with(signer, p)
+    }
+
+    fn initialize_with(&mut self, signer: &Keypair, p: Params) -> std::result::Result<(), String> {
         let a = acc::Initialize {
             admin: signer.pubkey(),
             config: self.config,
@@ -314,18 +327,9 @@ impl Env {
         let markets = std::iter::once(self.hive)
             .chain(targets.iter().copied())
             .flat_map(|mint| {
-                let curve = curve_address(mint);
-                let mut accounts = vec![mint, curve];
-                if self.svm.get_account(&curve).unwrap().data[48] == 1 {
-                    let quote = if mint == self.hive { NATIVE } else { self.hive };
-                    let pool = pool_address(mint, quote).0;
-                    accounts.extend([
-                        pool,
-                        get_associated_token_address(&pool, &mint),
-                        get_associated_token_address(&pool, &quote),
-                    ]);
-                }
-                accounts.into_iter().map(ro)
+                let mut accounts = self.market_accounts(mint);
+                accounts.push(ro(price_log_address(mint)));
+                accounts
             })
             .collect();
         self.send(
@@ -338,6 +342,42 @@ impl Env {
             .data(),
             markets,
         )
+    }
+
+    fn market_accounts(&self, mint: Pubkey) -> Vec<AccountMeta> {
+        let curve = curve_address(mint);
+        let mut accounts = vec![ro(mint), ro(curve)];
+        if self.svm.get_account(&curve).unwrap().data[48] == 1 {
+            let quote = if mint == self.hive { NATIVE } else { self.hive };
+            let pool = pool_address(mint, quote).0;
+            accounts.extend([
+                ro(pool),
+                ro(get_associated_token_address(&pool, &mint)),
+                ro(get_associated_token_address(&pool, &quote)),
+            ]);
+        }
+        accounts
+    }
+
+    fn record_price(&mut self, signer: &Keypair, mint: Pubkey) -> std::result::Result<(), String> {
+        let a = acc::RecordPrice {
+            keeper: signer.pubkey(),
+            config: self.config,
+            hive_mint: self.hive,
+            price_log: price_log_address(mint),
+            system_program: system_program::ID,
+        };
+        self.send(
+            signer,
+            a.to_account_metas(None),
+            ix::RecordPrice { mint }.data(),
+            self.market_accounts(mint),
+        )
+    }
+
+    fn price_log(&self, mint: Pubkey) -> hive_vault::PriceLog {
+        let account = self.svm.get_account(&price_log_address(mint)).unwrap();
+        hive_vault::PriceLog::try_deserialize(&mut account.data.as_slice()).unwrap()
     }
 
     fn config_account(&self) -> hive_vault::Config {
@@ -395,8 +435,11 @@ impl Env {
             behavior.into_iter().flat_map(u64::to_le_bytes).collect(),
             false,
         );
-        let base_ata = get_associated_token_address(&self.vault, &base);
-        let quote_ata = get_associated_token_address(&self.vault, &quote);
+        let base_program = self.svm.get_account(&base).unwrap().owner;
+        let quote_program = self.svm.get_account(&quote).unwrap().owner;
+        let base_ata = get_associated_token_address_with_program_id(&self.vault, &base, &base_program);
+        let quote_ata =
+            get_associated_token_address_with_program_id(&self.vault, &quote, &quote_program);
         if trade == PUMP_AMM {
             let pool = pool_address(base, quote).0;
             vec![
@@ -409,8 +452,8 @@ impl Env {
                 rw(quote_ata),
                 rw(get_associated_token_address(&pool, &base)),
                 rw(get_associated_token_address(&pool, &quote)),
-                ro(spl_token::ID),
-                ro(spl_token::ID),
+                ro(base_program),
+                ro(quote_program),
                 ro(system_program::ID),
                 ro(global),
                 ro(global),
@@ -420,19 +463,24 @@ impl Env {
             ]
         } else {
             let curve = curve_address(base);
-            let curve_quote = get_associated_token_address(&curve, &quote);
+            let curve_quote = get_associated_token_address_with_program_id(&curve, &quote, &quote_program);
             let curve_wsol = get_associated_token_address(&curve, &NATIVE);
             for (address, mint) in [(curve_quote, quote), (curve_wsol, NATIVE)] {
                 if self.svm.get_account(&address).is_none() {
                     put_token_account(&mut self.svm, address, mint, curve);
+                    if mint != NATIVE && quote_program != spl_token::ID {
+                        let mut account = self.svm.get_account(&address).unwrap();
+                        account.owner = quote_program;
+                        self.svm.set_account(address, account).unwrap();
+                    }
                 }
             }
             vec![
                 ro(global),
                 rw(base),
                 ro(quote),
-                ro(spl_token::ID),
-                ro(spl_token::ID),
+                ro(base_program),
+                ro(quote_program),
                 ro(anchor_spl::associated_token::ID),
                 ro(global),
                 ro(global),
@@ -725,6 +773,7 @@ fn full_cycle_buys_burns_and_closes() {
     env.finalize(0).unwrap();
     let cy = env.cycle(0);
     assert!(cy.finalized);
+    assert_eq!(cy.outcome, 1);
     assert_eq!(cy.hive_burned, 5_000_000);
     assert_eq!(cy.child_burned[..2], [42_000, 99_000]);
     assert!(!env.config_account().open_cycle);
@@ -1003,6 +1052,7 @@ fn keeper_byte_offsets_match_the_account_layout() {
     env.svm.airdrop(&env.vault, 4 * SOL).unwrap();
     let kids = env.children.clone();
     let k = env.keeper.insecure_clone();
+    env.record_price(&k, env.hive).unwrap();
     env.commit(&k, &kids[..2]).unwrap();
     let slot = env.cycle(0).slot_sol_budget;
     env.buy_hive(0, 1, slot, slot / 2, 777, PUMP_BUY, PUMP)
@@ -1026,9 +1076,9 @@ fn keeper_byte_offsets_match_the_account_layout() {
         }};
     }
     field!(c, "Config.paused", 168, cfg.paused);
-    field!(c, "Config.cycle_count", 542, cfg.cycle_count);
-    field!(c, "Config.open_cycle", 550, cfg.open_cycle);
-    field!(c, "Config.last_cycle_ts", 551, cfg.last_cycle_ts);
+    field!(c, "Config.cycle_count", 577, cfg.cycle_count);
+    field!(c, "Config.open_cycle", 585, cfg.open_cycle);
+    field!(c, "Config.last_cycle_ts", 586, cfg.last_cycle_ts);
     field!(c, "Config.params.keeper", 169, params.keeper);
     field!(c, "Config.params.guardian", 201, params.guardian);
     field!(c, "Config.params.hive_bps", 233, params.hive_bps);
@@ -1083,6 +1133,16 @@ fn keeper_byte_offsets_match_the_account_layout() {
         params.max_price_move_bps
     );
     field!(c, "Config.params.blocklist", 282, params.blocklist);
+    field!(c, "Config.params.sample_spacing", 538, params.sample_spacing);
+    field!(c, "Config.params.min_samples", 546, params.min_samples);
+    field!(c, "Config.params.sample_window", 547, params.sample_window);
+    field!(c, "Config.params.min_sol_liquidity", 555, params.min_sol_liquidity);
+    field!(c, "Config.params.min_hive_liquidity", 563, params.min_hive_liquidity);
+    field!(c, "Config.params.max_impact_bps", 571, params.max_impact_bps);
+    field!(d, "Cycle.id", 8, cy.id);
+    field!(d, "Cycle.snapshot_hash", 16, cy.snapshot_hash);
+    field!(d, "Cycle.targets", 48, cy.targets);
+    field!(d, "Cycle.budget", 145, cy.budget);
     field!(d, "Cycle.target_count", 144, cy.target_count);
     field!(d, "Cycle.main_sol_budget", 153, cy.main_sol_budget);
     field!(d, "Cycle.slot_sol_budget", 161, cy.slot_sol_budget);
@@ -1090,11 +1150,30 @@ fn keeper_byte_offsets_match_the_account_layout() {
     field!(d, "Cycle.sol_spent_target", 177, cy.sol_spent_target);
     field!(d, "Cycle.hive_to_burn", 201, cy.hive_to_burn);
     field!(d, "Cycle.hive_for_target", 209, cy.hive_for_target);
+    field!(d, "Cycle.hive_burned", 233, cy.hive_burned);
     field!(d, "Cycle.child_bought", 241, cy.child_bought);
     field!(d, "Cycle.child_burned", 265, cy.child_burned);
+    field!(d, "Cycle.started_at", 289, cy.started_at);
+    field!(d, "Cycle.bump", 298, cy.bump);
     field!(d, "Cycle.finalized", 297, cy.finalized);
     field!(d, "Cycle.hive_ref", 299, cy.hive_ref);
     field!(d, "Cycle.target_refs", 315, cy.target_refs);
+    field!(d, "Cycle.outcome", 363, cy.outcome);
+    assert_eq!(cy.outcome, 0);
+    assert_eq!(d.len(), 364);
+
+    let log = env.price_log(env.hive);
+    let price = env.svm.get_account(&price_log_address(env.hive)).unwrap().data;
+    field!(price, "PriceLog.mint", 8, log.mint);
+    field!(price, "PriceLog.samples", 40, log.samples);
+    field!(price, "PriceLog.samples[0].ts", 40, log.samples[0].ts);
+    field!(price, "PriceLog.samples[0].base", 48, log.samples[0].base);
+    field!(price, "PriceLog.samples[0].quote", 56, log.samples[0].quote);
+    field!(price, "PriceLog.head", 232, log.head);
+    field!(price, "PriceLog.count", 233, log.count);
+    field!(price, "PriceLog.bump", 234, log.bump);
+    assert_eq!(price.len(), 235);
+
     assert_eq!(d[144], 2);
     assert_eq!(&d[48..80], kids[0].as_ref());
     assert_eq!(&d[80..112], kids[1].as_ref());
@@ -1132,6 +1211,10 @@ fn set_token_amount(svm: &mut LiteSVM, address: Pubkey, amount: u64) {
     }
     state.pack_into_slice(&mut account.data);
     svm.set_account(address, account).unwrap();
+}
+
+fn price_log_address(mint: Pubkey) -> Pubkey {
+    pda(&[b"price", mint.as_ref()], &hive_vault::ID)
 }
 
 fn curve_address(base: Pubkey) -> Pubkey {
@@ -1472,7 +1555,7 @@ fn abandon_requires_admin_and_timeout_and_preserves_unburned_balances() {
         .unwrap();
     env.buy_hive(0, 0, SOL / 10, SOL / 10, 1_000, PUMP_BUY, PUMP)
         .unwrap();
-    env.buy_target(0, 0, child, 1_000, 500, 50).unwrap();
+    env.buy_target(0, 0, child, 1_000, 600, 50).unwrap();
     expect_err(env.finish(0, &admin, true), HiveError::CycleActive);
     env.warp(600);
     expect_err(env.finish(0, &keeper, true), HiveError::Unauthorized);
@@ -1483,6 +1566,7 @@ fn abandon_requires_admin_and_timeout_and_preserves_unburned_balances() {
     env.finish(0, &admin, true).unwrap();
     let cycle = env.cycle(0);
     assert!(cycle.finalized);
+    assert_eq!(cycle.outcome, 2);
     assert_eq!(cycle.hive_burned, 0);
     assert_eq!(cycle.child_burned, [0; 3]);
     assert!(!env.config_account().open_cycle);
@@ -1656,13 +1740,28 @@ fn swap_cap_counts_existing_wrapped_sol_and_unsynced_deposits() {
 
 #[test]
 fn target_fee_ata_rent_is_charged_to_the_sol_budget() {
-    let mut env = Env::new();
+    check_target_fee_ata_rent(spl_token::ID, 165);
+    check_target_fee_ata_rent(spl_token_2022::ID, 170);
+}
+
+fn check_target_fee_ata_rent(token_program: Pubkey, size: usize) {
+    let mut env = Env::uninitialized();
+    let admin = env.admin.insecure_clone();
+    if token_program == spl_token_2022::ID {
+        let mut mint = env.svm.get_account(&env.hive).unwrap();
+        mint.owner = token_program;
+        env.svm.set_account(env.hive, mint).unwrap();
+        let token = env.svm.get_account(&env.vault_hive).unwrap();
+        env.vault_hive = get_associated_token_address_with_program_id(&env.vault, &env.hive, &token_program);
+        env.svm.set_account(env.vault_hive, Account { owner: token_program, ..token }).unwrap();
+    }
+    env.initialize(&admin, true).unwrap();
     let child = env.children[0];
     open_cycle(&mut env, &[child]);
     env.buy_hive(0, 0, SOL / 10, SOL / 10, 1_000, PUMP_BUY, PUMP)
         .unwrap();
     let recipient = Pubkey::new_unique();
-    let fee_ata = get_associated_token_address(&recipient, &env.hive);
+    let fee_ata = get_associated_token_address_with_program_id(&recipient, &env.hive, &token_program);
     let mut forwarded = env.forwarded(child, env.hive, PUMP, [500, 50, 0, 0]);
     forwarded[6] = ro(recipient);
     forwarded[7] = rw(fee_ata);
@@ -1681,7 +1780,7 @@ fn target_fee_ata_rent_is_charged_to_the_sol_budget() {
     let native = env.svm.get_balance(&env.vault).unwrap();
     let rent = env
         .svm
-        .minimum_balance_for_rent_exemption(spl_token::state::Account::LEN);
+        .minimum_balance_for_rent_exemption(size);
     let mut buy = ix::BuyTarget {
         index: 0,
         max_hive_in: 500,
@@ -1709,6 +1808,7 @@ fn target_fee_ata_rent_is_charged_to_the_sol_budget() {
     )
     .unwrap();
     assert_eq!(env.svm.get_balance(&fee_ata), Some(rent));
+    assert_eq!(env.svm.get_account(&fee_ata).unwrap().data.len(), size);
     assert_eq!(env.svm.get_balance(&env.vault), Some(native - rent));
     assert_eq!(env.cycle(0).sol_spent_target[0], SOL / 10 + rent);
     assert_eq!(env.cycle(0).hive_for_target[0], 500);
@@ -1767,4 +1867,152 @@ fn swap_reference_applies_negative_virtual_reserves() {
     env.svm.set_account(pool, pool_account).unwrap();
     env.commit(&keeper, &[]).unwrap();
     assert_eq!(env.cycle(0).hive_ref, [BASE_RESERVE, SOL_RESERVE / 2]);
+}
+
+fn set_curve_quote(env: &mut Env, mint: Pubkey, quote: u64) {
+    let curve = curve_address(mint);
+    let mut account = env.svm.get_account(&curve).unwrap();
+    account.data[16..24].copy_from_slice(&quote.to_le_bytes());
+    env.svm.set_account(curve, account).unwrap();
+}
+
+#[test]
+fn price_samples_are_keeper_only_and_wrap_with_spacing() {
+    let mut env = Env::new();
+    let (keeper, guardian) = (env.keeper.insecure_clone(), env.guardian.insecure_clone());
+    let mint = env.hive;
+    expect_err(env.record_price(&guardian, mint), HiveError::Unauthorized);
+    assert!(env.svm.get_account(&price_log_address(mint)).is_none());
+    env.record_price(&keeper, mint).unwrap();
+    env.warp(9);
+    expect_err(env.record_price(&keeper, mint), HiveError::TooSoon);
+    env.warp(1);
+    env.record_price(&keeper, mint).unwrap();
+    let start = env.price_log(mint).samples[0].ts;
+    for i in 2..10 {
+        env.warp(10);
+        set_curve_quote(&mut env, mint, SOL_RESERVE + i);
+        env.record_price(&keeper, mint).unwrap();
+    }
+    let log = env.price_log(mint);
+    assert_eq!(log.mint, mint);
+    assert_eq!(log.count, 8);
+    assert_eq!(log.head, 2);
+    assert_eq!(log.samples[0].ts, start + 80);
+    assert_eq!(log.samples[1].ts, start + 90);
+    assert_eq!(log.samples[1].base, BASE_RESERVE);
+    assert_eq!(log.samples[1].quote, SOL_RESERVE + 9);
+    assert_eq!(log.samples[2].ts, start + 20);
+}
+
+#[test]
+fn commit_requires_fresh_samples_and_enforces_the_median_for_each_market() {
+    let mut env = Env::uninitialized();
+    let keeper = env.keeper.insecure_clone();
+    let admin = env.admin.insecure_clone();
+    let (hive, child) = (env.hive, env.children[0]);
+    let mut p = params(keeper.pubkey(), env.guardian.pubkey());
+    p.min_samples = 2;
+    env.initialize_with(&admin, p).unwrap();
+    env.svm.airdrop(&env.vault, 4 * SOL).unwrap();
+    env.complete(child, hive);
+
+    expect_err(env.commit(&keeper, &[child]), HiveError::InsufficientSamples);
+    env.record_price(&keeper, hive).unwrap();
+    expect_err(env.commit(&keeper, &[child]), HiveError::InsufficientSamples);
+    env.warp(61);
+    env.record_price(&keeper, hive).unwrap();
+    expect_err(env.commit(&keeper, &[child]), HiveError::InsufficientSamples);
+    env.warp(10);
+    env.record_price(&keeper, hive).unwrap();
+    expect_err(env.commit(&keeper, &[child]), HiveError::InsufficientSamples);
+
+    let quote_account = get_associated_token_address(&pool_address(child, hive).0, &hive);
+    env.record_price(&keeper, child).unwrap();
+    env.warp(10);
+    set_token_amount(&mut env.svm, quote_account, 2 * HIVE_RESERVE);
+    env.record_price(&keeper, child).unwrap();
+    // The equally weighted median of the two ratios is 1.5 times the original price.
+    set_token_amount(&mut env.svm, quote_account, 9 * HIVE_RESERVE / 4 + 1);
+    expect_err(env.commit(&keeper, &[child]), HiveError::PriceMoved);
+    set_token_amount(&mut env.svm, quote_account, 9 * HIVE_RESERVE / 4);
+
+    // Three fresh HIVE samples, with the manipulated outlier recorded last.
+    env.warp(10);
+    set_curve_quote(&mut env, hive, 2 * SOL_RESERVE);
+    env.record_price(&keeper, hive).unwrap();
+    expect_err(env.commit(&keeper, &[child]), HiveError::PriceMoved);
+    set_curve_quote(&mut env, hive, SOL_RESERVE);
+    env.commit(&keeper, &[child]).unwrap();
+}
+
+#[test]
+fn commit_enforces_minimum_effective_quote_reserves() {
+    let mut env = Env::uninitialized();
+    let keeper = env.keeper.insecure_clone();
+    let admin = env.admin.insecure_clone();
+    let (hive, child) = (env.hive, env.children[0]);
+    let mut p = params(keeper.pubkey(), env.guardian.pubkey());
+    p.min_sol_liquidity = SOL_RESERVE;
+    p.min_hive_liquidity = HIVE_RESERVE;
+    env.initialize_with(&admin, p).unwrap();
+    env.svm.airdrop(&env.vault, 4 * SOL).unwrap();
+    set_curve_quote(&mut env, hive, SOL_RESERVE - 1);
+    expect_err(env.commit(&keeper, &[child]), HiveError::LowLiquidity);
+    set_curve_quote(&mut env, hive, SOL_RESERVE);
+    set_curve_quote(&mut env, child, HIVE_RESERVE - 1);
+    expect_err(env.commit(&keeper, &[child]), HiveError::LowLiquidity);
+    set_curve_quote(&mut env, child, HIVE_RESERVE);
+    env.commit(&keeper, &[child]).unwrap();
+}
+
+#[test]
+fn buys_enforce_price_impact_in_the_quote_currency() {
+    let mut env = Env::uninitialized();
+    let admin = env.admin.insecure_clone();
+    let (hive, child) = (env.hive, env.children[0]);
+    let mut p = params(env.keeper.pubkey(), env.guardian.pubkey());
+    p.max_impact_bps = 1;
+    env.initialize_with(&admin, p).unwrap();
+    set_curve_quote(&mut env, hive, 1_000 * SOL);
+    // Child quote reserve 5e9 $HIVE units: at 1 bp one buy may spend at most 500_000.
+    set_curve_quote(&mut env, child, 5_000_000_000);
+    let vault_hive = env.vault_hive;
+    set_token_amount(&mut env.svm, vault_hive, 4_000_000);
+    add_mint_supply(&mut env.svm, hive, 4_000_000);
+    open_cycle(&mut env, &[child]);
+
+    let limit = SOL / 10;
+    expect_err(
+        env.buy_hive(0, MAIN_LEG, limit + 1, limit + 1, 10_000, PUMP_BUY, PUMP),
+        HiveError::PriceImpact,
+    );
+    env.buy_hive(0, MAIN_LEG, limit, limit, 10_000, PUMP_BUY, PUMP)
+        .unwrap();
+    // Earmark $HIVE for the child slot so buy_target is limited by impact, not by the earmark.
+    env.buy_hive(0, 0, limit, limit, 10_000, PUMP_BUY, PUMP)
+        .unwrap();
+    assert!(env.cycle(0).hive_for_target[0] > 500_001);
+    expect_err(
+        env.buy_target(0, 0, child, 500_001, 500_001, 10_000),
+        HiveError::PriceImpact,
+    );
+    env.buy_target(0, 0, child, 500_000, 500_000, 10_000)
+        .unwrap();
+}
+
+#[test]
+fn fill_rejects_dust_and_rounds_the_slippage_floor_up() {
+    let mut env = Env::new();
+    open_cycle(&mut env, &[]);
+    expect_err(
+        env.buy_hive(0, MAIN_LEG, 4_000_000, 4_000_000, 4, PUMP_BUY, PUMP),
+        HiveError::DustOrder,
+    );
+    expect_err(
+        env.buy_hive(0, MAIN_LEG, 5_500_000, 5_500_000, 4, PUMP_BUY, PUMP),
+        HiveError::Slippage,
+    );
+    env.buy_hive(0, MAIN_LEG, 5_500_000, 5_500_000, 5, PUMP_BUY, PUMP)
+        .unwrap();
 }

@@ -346,6 +346,64 @@ describe("keeper cycle", () => {
   });
 });
 
+describe("abandoned cycles and reference prices", () => {
+  it("records an abandoned cycle as abandoned, not completed, and then opens the next one", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.failNext.set("finalize", 99);
+    await tick(deps(chain, store)).catch(() => {});
+    // The admin abandons the stuck cycle after its timeout.
+    const c = chain.cycles.get(0)!;
+    c.finalized = true;
+    c.outcome = "abandoned";
+    chain.vaultState.openCycleId = null;
+    chain.vaultState.lastCycleTs = chain.time - 7200;
+    chain.vaultState.availableLamports = 6_000n; // fees kept accruing
+    chain.failNext.clear();
+    const out = await tick(deps(chain, store));
+    expect(out).toEqual({ kind: "abandoned", cycleId: 0 });
+    expect((await store.getExecution(0, "finalize"))!.status).toBe("failed");
+    expect(store.states.at(-1)).toBe("failed");
+    expect(count(chain, "finalize")).toBe(0);
+    const next = await tick(deps(chain, store));
+    expect(next, JSON.stringify(next)).toMatchObject({ kind: "completed", cycleId: 1 });
+  });
+
+  it("still recovers a finalized (settled) cycle as completed", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.crashAfter = "finalize";
+    await tick(deps(chain, store)).catch(() => {});
+    chain.cycles.get(0)!.outcome = "settled";
+    expect(await tick(deps(chain, store))).toMatchObject({ kind: "completed", cycleId: 0 });
+  });
+
+  it("samples prices every pass and waits for $HIVE samples before opening a cycle", async () => {
+    const chain = new FakeChain();
+    const sampled: string[][] = [];
+    let ready = false;
+    Object.assign(chain, {
+      recordPrices: async (m: string[]) => (sampled.push(m), m),
+      missingSamples: async (m: string[]) => (ready ? [] : m),
+    });
+    const d = { ...deps(chain, new MemStore()), hiveMint: HIVE };
+    expect(await tick(d)).toMatchObject({ kind: "waiting", reason: expect.stringMatching(/price samples/) });
+    expect(sampled[0][0]).toBe(HIVE);
+    expect(sampled[0].slice(1).sort()).toEqual(["B", "C", "D"]);
+    expect(chain.sent).not.toContain("commit");
+    ready = true;
+    expect(await tick(d)).toMatchObject({ kind: "completed" });
+  });
+
+  it("drops targets without enough fresh samples instead of failing the commit", async () => {
+    const chain = new FakeChain();
+    Object.assign(chain, { recordPrices: async (m: string[]) => m, missingSamples: async (m: string[]) => m.filter((x) => x === "C") });
+    const store = new MemStore();
+    const out = await tick({ ...deps(chain, store), hiveMint: HIVE });
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["D", "B"] });
+  });
+});
+
 describe("runStep", () => {
   it("resolves a sent signature before sending again", async () => {
     const chain = new FakeChain();

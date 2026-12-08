@@ -85,4 +85,12 @@ describe("vault events", () => {
       { type: "CycleCommitted", id: 2n, snapshotHash: "ab".repeat(32), targets: [mint.toBase58()], budget: 6000n },
     ]);
   });
+  it("decodes CycleAbandoned so an abandoned cycle is never shown as completed", () => {
+    const p = Buffer.alloc(40);
+    p.writeBigUInt64LE(7n, 0);
+    p.writeBigUInt64LE(123n, 8);
+    p.writeBigUInt64LE(5n, 16);
+    const line = `Program data: ${Buffer.concat([eventDiscriminator("CycleAbandoned"), p]).toString("base64")}`;
+    expect(decodeVaultEvents([line])).toEqual([{ type: "CycleAbandoned", id: 7n, hiveUnburned: 123n, childUnburned: [5n, 0n, 0n] }]);
+  });
 });

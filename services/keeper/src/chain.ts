@@ -20,7 +20,11 @@ import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./in
  */
 export class PumpSwapNotImplemented extends Error {}
 /** Byte offsets of the vault's Config account (see programs/hive-vault tests: keeper_byte_offsets_match_the_account_layout). */
-export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, cycleCount: 542, openCycle: 550, lastCycleTs: 551 } as const;
+export const CONFIG_OFFSETS = { paused: 168, pumpswapEnabled: 277, sampleSpacing: 538, minSamples: 546, sampleWindow: 547, cycleCount: 577, openCycle: 585, lastCycleTs: 586 } as const;
+/** Cycle.finalized / Cycle.outcome (0 open, 1 settled, 2 abandoned). */
+export const CYCLE_OFFSETS = { finalized: 297, outcome: 363 } as const;
+/** PriceLog: mint @8, 8 samples of [ts i64, base u64, quote u64] from @40, head @232, count @233. */
+export const PRICE_LOG = { samples: 40, stride: 24, slots: 8, head: 232, count: 233 } as const;
 /** PumpSwap Pool.is_cashback_coin (8 disc + bump + index + 5 pubkeys + lp_supply + coin_creator + mayhem). */
 export const POOL_CASHBACK_OFFSET = 244;
 
@@ -61,6 +65,9 @@ export class SolanaChainClient implements ChainClient {
   }
   private cyclePda(id: number) {
     return PublicKey.findProgramAddressSync([Buffer.from("cycle"), u64(BigInt(id))], this.program)[0];
+  }
+  get hiveMintKey() {
+    return this.hiveMint;
   }
   private async hiveAta() {
     const tokenProgram = (await this.conn.getAccountInfo(this.hiveMint))!.owner;
@@ -109,7 +116,8 @@ export class SolanaChainClient implements ChainClient {
       hiveForTarget: three(209),
       childBought: three(241),
       childBurned: three(265),
-      finalized: d[297] === 1,
+      finalized: d[CYCLE_OFFSETS.finalized] === 1,
+      outcome: d.length > CYCLE_OFFSETS.outcome ? (["open", "settled", "abandoned"] as const)[d[CYCLE_OFFSETS.outcome]] ?? "open" : d[CYCLE_OFFSETS.finalized] === 1 ? "settled" : "open",
     };
   }
 
@@ -248,6 +256,65 @@ export class SolanaChainClient implements ChainClient {
     return keys;
   }
 
+  priceLogPda(mint: PublicKey) {
+    return PublicKey.findProgramAddressSync([Buffer.from("price"), mint.toBuffer()], this.program)[0];
+  }
+
+  private async priceParams() {
+    const cfg = await this.conn.getAccountInfo(this.config);
+    if (!cfg) throw new Error("hive-vault config account not found");
+    const d = cfg.data;
+    return { spacing: Number(d.readBigInt64LE(CONFIG_OFFSETS.sampleSpacing)), minSamples: d[CONFIG_OFFSETS.minSamples], window: Number(d.readBigInt64LE(CONFIG_OFFSETS.sampleWindow)) };
+  }
+
+  /** Timestamps of the samples in a mint's PriceLog (empty when it does not exist yet). */
+  private async sampleTimes(mint: PublicKey): Promise<number[]> {
+    const info = await this.conn.getAccountInfo(this.priceLogPda(mint));
+    if (!info || !info.owner.equals(this.program)) return [];
+    const count = Math.min(info.data[PRICE_LOG.count], PRICE_LOG.slots);
+    return Array.from({ length: count }, (_, i) => Number(info.data.readBigInt64LE(PRICE_LOG.samples + PRICE_LOG.stride * i)));
+  }
+
+  /**
+   * Records one reserve sample per mint into its PriceLog (record_price), skipping mints sampled less than
+   * sample_spacing ago or whose market cannot be read. commit_targets checks the live price against the median
+   * of these samples, so a price pushed just before a cycle cannot set the cycle's reference. The keeper pays the
+   * PriceLog rent (once per mint) and the fees.
+   */
+  async recordPrices(mints: string[]): Promise<string[]> {
+    const { spacing } = await this.priceParams();
+    const recorded: string[] = [];
+    for (const m of [...new Set(mints)]) {
+      const mint = new PublicKey(m);
+      const times = await this.sampleTimes(mint);
+      if (times.length > 0 && this.now() - Math.max(...times) < spacing) continue;
+      let market: AccountMeta[];
+      try {
+        market = await this.marketKeys(mint, mint.equals(this.hiveMint) ? NATIVE_MINT : this.hiveMint);
+      } catch {
+        continue; // no readable market (e.g. graduated, pool not created yet)
+      }
+      const data = Buffer.concat([ix8("record_price"), mint.toBuffer()]);
+      const keys = [meta(this.keeper.publicKey, true, true), meta(this.config), meta(this.hiveMint), meta(this.priceLogPda(mint), true), meta(SystemProgram.programId), ...market];
+      await this.send([{ programId: this.program, keys, data }], async () => {}, 100_000);
+      recorded.push(m);
+    }
+    return recorded;
+  }
+
+  /** Mints that have fewer fresh samples than commit_targets requires. */
+  async missingSamples(mints: string[]): Promise<string[]> {
+    const { minSamples, window } = await this.priceParams();
+    if (minSamples === 0) return [];
+    const now = this.now();
+    const out: string[] = [];
+    for (const m of mints) {
+      const fresh = (await this.sampleTimes(new PublicKey(m))).filter((t) => now - t >= 0 && now - t <= window).length;
+      if (fresh < minSamples) out.push(m);
+    }
+    return out;
+  }
+
   private wsolAta() {
     return getAssociatedTokenAddressSync(NATIVE_MINT, this.vaultPda, true, TOKEN_PROGRAM_ID);
   }
@@ -279,8 +346,10 @@ export class SolanaChainClient implements ChainClient {
       meta(ata),
       meta(this.cyclePda(v.nextCycleId), true),
       meta(SystemProgram.programId),
+      // Each market is followed by its PriceLog PDA (the keeper-recorded reference samples).
       ...(await this.marketKeys(this.hiveMint, NATIVE_MINT)),
-      ...(await Promise.all(mints.map((m) => this.marketKeys(m, this.hiveMint)))).flat(),
+      meta(this.priceLogPda(this.hiveMint)),
+      ...(await Promise.all(mints.map(async (m) => [...(await this.marketKeys(m, this.hiveMint)), meta(this.priceLogPda(m))]))).flat(),
     ];
     // The vault's $HIVE account must exist before the first commit; the keeper pays its rent.
     const ensure = createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, this.vaultPda, this.hiveMint, tokenProgram);

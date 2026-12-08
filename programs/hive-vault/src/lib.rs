@@ -30,6 +30,8 @@ pub const CONFIG_SEED: &[u8] = b"config";
 pub const VAULT_SEED: &[u8] = b"sol_vault";
 pub const PENDING_SEED: &[u8] = b"pending_config";
 pub const CYCLE_SEED: &[u8] = b"cycle";
+pub const PRICE_SEED: &[u8] = b"price";
+pub const PRICE_SAMPLES: usize = 8;
 pub const BONDING_CURVE_SEED: &[u8] = b"bonding-curve";
 
 pub const PUMP_PROGRAM_ID: Pubkey = pubkey!("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
@@ -151,9 +153,47 @@ pub mod hive_vault {
 
     // ---- cycle ------------------------------------------------------------
 
+    /// Records a reserve observation from the canonical market for this mint.
+    pub fn record_price<'info>(
+        ctx: Context<'_, '_, 'info, 'info, RecordPrice<'info>>,
+        mint: Pubkey,
+    ) -> Result<()> {
+        let cfg = &ctx.accounts.config;
+        let (quote, quote_program) = if mint == cfg.hive_mint {
+            (NATIVE_MINT, None)
+        } else {
+            (cfg.hive_mint, Some(*ctx.accounts.hive_mint.to_account_info().owner))
+        };
+        let mut market = ctx.remaining_accounts.iter();
+        let ([base, quote], _) = read_market(&mut market, mint, quote, quote_program)?;
+        require!(market.next().is_none(), HiveError::BadTradeAccounts);
+
+        let log = &mut ctx.accounts.price_log;
+        let now = Clock::get()?.unix_timestamp;
+        let head = usize::from(log.head);
+        if log.count > 0 {
+            let previous = &log.samples[(head + PRICE_SAMPLES - 1) % PRICE_SAMPLES];
+            require!(
+                now.saturating_sub(previous.ts) >= cfg.params.sample_spacing,
+                HiveError::TooSoon
+            );
+        }
+        log.mint = mint;
+        log.samples[head] = PriceSample {
+            ts: now,
+            base,
+            quote,
+        };
+        log.head = ((head + 1) % PRICE_SAMPLES) as u8;
+        log.count = (log.count + 1).min(PRICE_SAMPLES as u8);
+        log.bump = ctx.bumps.price_log;
+        Ok(())
+    }
+
     /// Opens a cycle and fixes its targets and budgets before any buy.
     /// Supply [mint, curve] for HIVE then for each target in order.
     /// For each completed curve append [pool, pool_base_account, pool_quote_account].
+    /// Follow each market with its PriceLog PDA.
     pub fn commit_targets<'info>(
         ctx: Context<'_, '_, 'info, 'info, CommitTargets<'info>>,
         snapshot_hash: [u8; 32],
@@ -191,9 +231,25 @@ pub mod hive_vault {
             hive_program,
             HiveError::BadVaultAccount
         );
+        check_commit_market(
+            &mut markets,
+            cfg.hive_mint,
+            hive_ref,
+            cfg.params.min_sol_liquidity,
+            &cfg.params,
+            now,
+        )?;
         let mut target_refs = [[0; 2]; MAX_TARGETS];
         for (reference, mint) in target_refs.iter_mut().zip(&targets) {
             (*reference, _) = read_market(&mut markets, *mint, cfg.hive_mint, Some(hive_program))?;
+            check_commit_market(
+                &mut markets,
+                *mint,
+                *reference,
+                cfg.params.min_hive_liquidity,
+                &cfg.params,
+                now,
+            )?;
         }
         require!(markets.next().is_none(), HiveError::BadTradeAccounts);
 
@@ -231,6 +287,7 @@ pub mod hive_vault {
         cy.child_burned = [0; MAX_TARGETS];
         cy.started_at = now;
         cy.finalized = false;
+        cy.outcome = 0;
         cy.bump = ctx.bumps.cycle;
         cy.hive_ref = hive_ref;
         cy.target_refs = target_refs;
@@ -328,6 +385,7 @@ pub mod hive_vault {
             .checked_sub(hive_before)
             .ok_or(HiveError::BalanceWentDown)?;
         require!(spent <= max_sol, HiveError::OverBudget);
+        check_impact(live, spent, cfg.params.max_impact_bps)?;
         check_fill(
             live,
             spent,
@@ -428,7 +486,12 @@ pub mod hive_vault {
         )
         .map_err(|_| HiveError::OverBudget)?;
         require!(
-            sol_spent <= fee_ata_rent(fee_atas, &ctx.accounts.vault_hive)?,
+            sol_spent <= fee_ata_rent(
+                fee_atas,
+                ctx.accounts.vault_hive.to_account_info().owner,
+                ctx.accounts.vault_hive.mint,
+                &Rent::get()?,
+            )?,
             HiveError::OverBudget
         );
         let hive_spent = hive_before.saturating_sub(ctx.accounts.vault_hive.amount);
@@ -442,6 +505,7 @@ pub mod hive_vault {
             hive_spent <= max_hive_in && sol_spent <= max_sol,
             HiveError::OverBudget
         );
+        check_impact(live, hive_spent, cfg.params.max_impact_bps)?;
         check_fill(
             live,
             hive_spent,
@@ -586,6 +650,7 @@ pub mod hive_vault {
             );
         }
         cy.finalized = true;
+        cy.outcome = 1;
         let cfg = &mut ctx.accounts.config;
         cfg.open_cycle = false;
         cfg.last_cycle_ts = now;
@@ -623,6 +688,7 @@ pub mod hive_vault {
         let child_unburned =
             std::array::from_fn(|i| cy.child_bought[i].saturating_sub(cy.child_burned[i]));
         cy.finalized = true;
+        cy.outcome = 2;
         cfg.open_cycle = false;
         cfg.last_cycle_ts = now;
         emit!(CycleAbandoned {
@@ -814,6 +880,87 @@ fn read_market<'a, 'info>(
     Ok((reserves, *mint.owner))
 }
 
+#[inline(never)]
+fn check_commit_market(
+    markets: &mut std::slice::Iter<AccountInfo>,
+    mint: Pubkey,
+    live: Reserves,
+    min_liquidity: u64,
+    params: &Params,
+    now: i64,
+) -> Result<()> {
+    require!(live[1] >= min_liquidity, HiveError::LowLiquidity);
+    let info = markets.next().ok_or(HiveError::BadTradeAccounts)?;
+    let (address, bump) = Pubkey::find_program_address(&[PRICE_SEED, mint.as_ref()], &ID);
+    require_keys_eq!(info.key(), address, HiveError::BadTradeAccounts);
+    if params.min_samples == 0 {
+        return Ok(());
+    }
+    require!(!info.data_is_empty(), HiveError::InsufficientSamples);
+    require_keys_eq!(*info.owner, ID, HiveError::BadTradeAccounts);
+    let log = PriceLog::try_deserialize(&mut info.try_borrow_data()?.as_ref())?;
+    require!(
+        log.mint == mint && log.bump == bump && usize::from(log.count) <= PRICE_SAMPLES,
+        HiveError::BadTradeAccounts
+    );
+
+    let mut fresh = [[0; 2]; PRICE_SAMPLES];
+    let mut count = 0;
+    for sample in &log.samples[..usize::from(log.count)] {
+        if (0..=params.sample_window).contains(&now.saturating_sub(sample.ts)) {
+            fresh[count] = [sample.base, sample.quote];
+            count += 1;
+        }
+    }
+    require!(
+        count >= usize::from(params.min_samples),
+        HiveError::InsufficientSamples
+    );
+    let fresh = &mut fresh[..count];
+    // Insertion sort by price (quote/base): at most 8 samples, and no std sort, whose
+    // generic implementation exceeds the 4 KiB SBF stack frame.
+    for i in 1..fresh.len() {
+        let mut j = i;
+        while j > 0
+            && u128::from(fresh[j - 1][1]) * u128::from(fresh[j][0])
+                > u128::from(fresh[j][1]) * u128::from(fresh[j - 1][0])
+        {
+            fresh.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    let upper = fresh[count / 2];
+    if count % 2 == 1 {
+        return check_price(live, upper, params.max_price_move_bps);
+    }
+    check_even_median(live, fresh[count / 2 - 1], upper, params.max_price_move_bps)
+}
+
+fn check_even_median(live: Reserves, lower: Reserves, upper: Reserves, max_move: u16) -> Result<()> {
+    // Average the two central quote/base ratios. Cross-multiply the denominators and BPS
+    // in two limbs so even full-size reserves can be compared without rounding.
+    let product = |a: u64, b: u64, c: u64, factor: u64| {
+        let ab = u128::from(a) * u128::from(b);
+        let cf = u128::from(c) * u128::from(factor);
+        let low = u128::from(ab as u64) * u128::from(cf as u64);
+        let (middle, carry) = ((ab >> 64) * u128::from(cf as u64))
+            .overflowing_add(u128::from(ab as u64) * (cf >> 64));
+        let high = (ab >> 64) * (cf >> 64) + (u128::from(carry) << 64);
+        let (low, carry) = low.overflowing_add(middle << 64);
+        (high + (middle >> 64) + u128::from(carry), low)
+    };
+    let current = product(live[1], lower[0], upper[0], 2 * BPS);
+    let factor = BPS + u64::from(max_move);
+    let (a_high, a_low) = product(live[0], lower[1], upper[0], factor);
+    let (b_high, b_low) = product(live[0], upper[1], lower[0], factor);
+    let (low, carry) = a_low.overflowing_add(b_low);
+    require!(
+        current <= (a_high + b_high + u128::from(carry), low),
+        HiveError::PriceMoved
+    );
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Route {
     Curve,
@@ -893,7 +1040,7 @@ impl Route {
     }
 
     // Only canonical Pump fee recipient ATAs created during this CPI qualify.
-    // The balance check caps the allowance at standard SPL account rent per ATA.
+    // The balance check caps the allowance at rent for the initialized size per ATA.
     fn new_fee_atas<'a, 'info>(
         self,
         accounts: &'a [AccountInfo<'info>],
@@ -917,18 +1064,24 @@ impl Route {
 
 fn fee_ata_rent(
     accounts: [Option<&AccountInfo>; 2],
-    quote: &InterfaceAccount<TokenAccount>,
+    program: &Pubkey,
+    mint: Pubkey,
+    rent: &Rent,
 ) -> Result<u64> {
-    let account_size = anchor_spl::token::spl_token::state::Account::LEN;
-    let cap = Rent::get()?.minimum_balance(account_size);
     let mut allowed = 0;
     for (i, account) in accounts.iter().enumerate() {
         if let Some(account) = account {
-            if account.owner == quote.to_account_info().owner
-                && account.data_len() >= account_size
-                && (i == 0 || accounts[0].map(|first| first.key) != Some(account.key))
+            if account.owner != program
+                || account.data_len() > 512
+                || (i == 1 && accounts[0].map(|first| first.key) == Some(account.key))
             {
-                allowed += account.lamports().min(cap);
+                continue;
+            }
+            let data = account.try_borrow_data()?;
+            if let Ok(token) = StateWithExtensions::<spl_token_2022::state::Account>::unpack(&data) {
+                if token.base.mint == mint {
+                    allowed += account.lamports().min(rent.minimum_balance(data.len()));
+                }
             }
         }
     }
@@ -961,6 +1114,14 @@ fn advance_ref([base, quote]: Reserves, spent: u64, received: u64) -> Result<Res
     Ok([base, quote])
 }
 
+fn check_impact([_, quote]: Reserves, spent: u64, max_impact_bps: u16) -> Result<()> {
+    require!(
+        u128::from(spent) * u128::from(BPS) <= u128::from(quote) * u128::from(max_impact_bps),
+        HiveError::PriceImpact
+    );
+    Ok(())
+}
+
 fn check_fill(
     [base, quote]: Reserves,
     spent: u64,
@@ -971,7 +1132,8 @@ fn check_fill(
     let base = u128::from(base);
     let quote = u128::from(quote);
     let ideal = base - base * quote / (quote + u128::from(spent));
-    let floor = ideal * u128::from(BPS - u64::from(slippage)) / u128::from(BPS);
+    require!(ideal * u128::from(slippage) >= u128::from(BPS), HiveError::DustOrder);
+    let floor = (ideal * u128::from(BPS - u64::from(slippage))).div_ceil(u128::from(BPS));
     require!(
         received > 0 && received >= min && u128::from(received) >= floor,
         HiveError::Slippage
@@ -1097,12 +1259,27 @@ pub struct Params {
     pub max_slippage_bps: u16,
     pub max_price_move_bps: u16,
     pub blocklist: [Pubkey; 8],
+    pub sample_spacing: i64,
+    pub min_samples: u8,
+    pub sample_window: i64,
+    pub min_sol_liquidity: u64,
+    pub min_hive_liquidity: u64,
+    pub max_impact_bps: u16,
 }
 
 impl Params {
     pub fn validate(&self) -> Result<()> {
         require!(
             self.max_slippage_bps <= 2_000 && self.max_price_move_bps <= 5_000,
+            HiveError::InvalidParams
+        );
+        require!(
+            (1..=7 * MIN_TIMELOCK).contains(&self.sample_window)
+                && (1..=self.sample_window).contains(&self.sample_spacing)
+                && usize::from(self.min_samples) <= PRICE_SAMPLES
+                && i64::from(self.min_samples.saturating_sub(1)) * self.sample_spacing
+                    <= self.sample_window
+                && (1..=BPS).contains(&u64::from(self.max_impact_bps)),
             HiveError::InvalidParams
         );
         require!(self.hive_bps as u64 <= BPS, HiveError::InvalidParams);
@@ -1170,6 +1347,26 @@ pub struct Cycle {
     pub bump: u8,
     pub hive_ref: [u64; 2],
     pub target_refs: [[u64; 2]; MAX_TARGETS],
+    /// 0 = open, 1 = settled, 2 = abandoned.
+    pub outcome: u8,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+pub struct PriceSample {
+    pub ts: i64,
+    pub base: u64,
+    pub quote: u64,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct PriceLog {
+    pub mint: Pubkey,
+    pub samples: [PriceSample; PRICE_SAMPLES],
+    /// Index of the next write.
+    pub head: u8,
+    pub count: u8,
+    pub bump: u8,
 }
 
 // ---- accounts -------------------------------------------------------------
@@ -1228,6 +1425,26 @@ pub struct SetPaused<'info> {
     pub authority: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, constraint = config.to_account_info().data_len() == 8 + Config::INIT_SPACE @ HiveError::UnsupportedLayout)]
     pub config: Box<Account<'info, Config>>,
+}
+
+#[derive(Accounts)]
+#[instruction(mint: Pubkey)]
+pub struct RecordPrice<'info> {
+    #[account(mut, address = config.params.keeper @ HiveError::Unauthorized)]
+    pub keeper: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.to_account_info().data_len() == 8 + Config::INIT_SPACE @ HiveError::UnsupportedLayout)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.hive_mint)]
+    pub hive_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(
+        init_if_needed,
+        payer = keeper,
+        space = 8 + PriceLog::INIT_SPACE,
+        seeds = [PRICE_SEED, mint.as_ref()],
+        bump
+    )]
+    pub price_log: Box<Account<'info, PriceLog>>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -1539,6 +1756,14 @@ pub enum HiveError {
     UnsupportedLayout,
     #[msg("Arithmetic overflow")]
     Overflow,
+    #[msg("Order output is too small for the configured slippage tolerance")]
+    DustOrder,
+    #[msg("Market has too few recent price samples")]
+    InsufficientSamples,
+    #[msg("Effective quote reserve is below the liquidity minimum")]
+    LowLiquidity,
+    #[msg("Buy spend exceeds the permitted share of the effective quote reserve")]
+    PriceImpact,
 }
 
 #[cfg(test)]
@@ -1561,7 +1786,55 @@ mod tests {
             max_slippage_bps: 2_000,
             max_price_move_bps: 5_000,
             blocklist: [Pubkey::default(); 8],
+            sample_spacing: 10,
+            min_samples: 0,
+            sample_window: 60,
+            min_sol_liquidity: 0,
+            min_hive_liquidity: 0,
+            max_impact_bps: 10_000,
         }
+    }
+
+    #[test]
+    fn fee_ata_rent_only_counts_bounded_hive_token_accounts() {
+        use spl_token_2022::extension::{
+            immutable_owner::ImmutableOwner, BaseStateWithExtensionsMut, StateWithExtensionsMut,
+        };
+
+        let mint = Pubkey::new_unique();
+        let address = Pubkey::new_unique();
+        let program = spl_token_2022::ID;
+        let rent = Rent::default();
+        for (size, token_mint, allowed) in [
+            (170, mint, true),
+            (600, mint, false),
+            (170, Pubkey::new_unique(), false),
+        ] {
+            let mut data = vec![0; size];
+            let mut token =
+                StateWithExtensionsMut::<spl_token_2022::state::Account>::unpack_uninitialized(
+                    &mut data,
+                )
+                .unwrap();
+            token.init_extension::<ImmutableOwner>(false).unwrap();
+            token.base.mint = token_mint;
+            token.base.state = spl_token_2022::state::AccountState::Initialized;
+            token.init_account_type().unwrap();
+            token.pack_base();
+            let mut lamports = rent.minimum_balance(size);
+            let expected = if allowed { lamports } else { 0 };
+            let info = AccountInfo::new(
+                &address, false, true, &mut lamports, &mut data, &program, false, 0,
+            );
+            assert_eq!(fee_ata_rent([Some(&info), None], &program, mint, &rent).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn even_median_handles_full_width_reserves() {
+        let max = u64::MAX;
+        assert!(check_even_median([max, max], [max, max], [max, max], 0).is_ok());
+        assert!(check_even_median([max - 1, max], [max, max], [max, max], 0).is_err());
     }
 
     #[test]
@@ -1594,6 +1867,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sampling_and_impact_params_validation() {
+        let mut p = params(5_000, false);
+        p.min_samples = 9;
+        assert!(p.validate().is_err());
+        p.min_samples = 8;
+        assert!(p.validate().is_err());
+        p.sample_window = 70;
+        assert!(p.validate().is_ok());
+        p.sample_spacing = 0;
+        assert!(p.validate().is_err());
+        p.sample_spacing = 10;
+        p.max_impact_bps = 10_001;
+        assert!(p.validate().is_err());
     }
 
     #[test]

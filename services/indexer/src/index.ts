@@ -109,6 +109,7 @@ export type VaultEvent =
   | { type: "BuyExecuted"; cycle: bigint; leg: number; mint: string; spent: bigint; received: bigint }
   | { type: "Burned"; cycle: bigint; mint: string; amount: bigint }
   | { type: "CycleFinalized"; id: bigint; solSpent: bigint; hiveBurned: bigint }
+  | { type: "CycleAbandoned"; id: bigint; hiveUnburned: bigint; childUnburned: bigint[] }
   | { type: "ConfigApplied"; version: number }
   | { type: "PauseSet"; paused: boolean; by: string };
 
@@ -136,6 +137,8 @@ export function decodeVaultEvents(logs: string[]): VaultEvent[] {
         out.push({ type: "Burned", cycle: p.readBigUInt64LE(0), mint: pk(p, 8), amount: p.readBigUInt64LE(40) });
       } else if (d.equals(disc("CycleFinalized")) && p.length >= 24) {
         out.push({ type: "CycleFinalized", id: p.readBigUInt64LE(0), solSpent: p.readBigUInt64LE(8), hiveBurned: p.readBigUInt64LE(16) });
+      } else if (d.equals(disc("CycleAbandoned")) && p.length >= 40) {
+        out.push({ type: "CycleAbandoned", id: p.readBigUInt64LE(0), hiveUnburned: p.readBigUInt64LE(8), childUnburned: [0, 1, 2].map((i) => p.readBigUInt64LE(16 + 8 * i)) });
       } else if (d.equals(disc("ConfigApplied")) && p.length >= 4) {
         out.push({ type: "ConfigApplied", version: p.readUInt32LE(0) });
       } else if (d.equals(disc("PauseSet")) && p.length >= 33) {

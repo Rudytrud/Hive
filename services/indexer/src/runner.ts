@@ -128,6 +128,7 @@ export function createIndexer(dbUrl: string, rpc: string[], hiveMint: string, pr
         const tx = await conn().getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
         const when = new Date((tx?.blockTime ?? 0) * 1000);
         const events = decodeVaultEvents(tx?.meta?.logMessages ?? []);
+        const viaPumpSwap = (tx?.meta?.logMessages ?? []).some((l) => l.startsWith(`Program ${PUMP_AMM_PROGRAM_ID.toBase58()} invoke`));
         for (const [i, e] of events.entries()) {
           if (e.type === "CycleCommitted") {
             await db.insert(cycles).values({ id: Number(e.id), state: "buying", snapshotHash: e.snapshotHash, budgetLamports: e.budget.toString(), commitSignature: s.signature, startedAt: when }).onConflictDoUpdate({ target: cycles.id, set: { snapshotHash: e.snapshotHash, budgetLamports: e.budget.toString(), commitSignature: s.signature } });
@@ -135,12 +136,15 @@ export function createIndexer(dbUrl: string, rpc: string[], hiveMint: string, pr
           } else if (e.type === "BuyExecuted") {
             // Leg 255 is the $HIVE half. Other legs buy $HIVE earmarked for a paired token: that SOL is the paired half.
             const main = e.mint === hiveMint && e.leg === 255;
-            await db.insert(buybacks).values({ signature: s.signature, cycleId: Number(e.cycle), mint: e.mint, isMainToken: main, spentAsset: e.mint === hiveMint ? "SOL" : hiveMint, spentAmount: e.spent.toString(), tokensBought: e.received.toString(), venue: "pump", slot: s.slot, blockTime: when }).onConflictDoNothing();
+            await db.insert(buybacks).values({ signature: s.signature, cycleId: Number(e.cycle), mint: e.mint, isMainToken: main, spentAsset: e.mint === hiveMint ? "SOL" : hiveMint, spentAmount: e.spent.toString(), tokensBought: e.received.toString(), venue: viaPumpSwap ? "pumpswap" : "pump", slot: s.slot, blockTime: when }).onConflictDoNothing();
           } else if (e.type === "Burned") {
             await db.insert(burns).values({ signature: s.signature, cycleId: Number(e.cycle), mint: e.mint, isMainToken: e.mint === hiveMint, amount: e.amount.toString(), slot: s.slot, blockTime: when }).onConflictDoNothing();
           } else if (e.type === "CycleFinalized") {
             await db.update(cycles).set({ state: "accumulating", spentLamports: e.solSpent.toString(), finalizedAt: when, finalizeSignature: s.signature }).where(sql`${cycles.id} = ${Number(e.id)}`);
             await db.insert(treasuryTransactions).values({ signature: s.signature, ixIndex: i, kind: "cycle_complete", asset: "SOL", amount: e.solSpent.toString(), cycleId: Number(e.id), slot: s.slot, blockTime: when }).onConflictDoNothing();
+          } else if (e.type === "CycleAbandoned") {
+            // Closed by the admin after the cycle timeout without settling: shown as failed, never as completed.
+            await db.update(cycles).set({ state: "failed", failure: `abandoned after timeout (${e.hiveUnburned} $HIVE base units left unburned)`, finalizedAt: when, finalizeSignature: s.signature }).where(sql`${cycles.id} = ${Number(e.id)}`);
           } else if (e.type === "ConfigApplied" || e.type === "PauseSet") {
             await db.insert(treasuryTransactions).values({ signature: s.signature, ixIndex: i, kind: e.type === "PauseSet" ? "pause" : "config_change", asset: "SOL", amount: "0", detail: JSON.parse(JSON.stringify(e, (_k, v) => (typeof v === "bigint" ? v.toString() : v))), slot: s.slot, blockTime: when }).onConflictDoNothing();
           }
