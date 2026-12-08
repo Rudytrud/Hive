@@ -767,15 +767,18 @@ fn read_pool(
             && data[171..203] == quote_ta.key().to_bytes(),
         HiveError::BadTradeAccounts
     );
+    // Effective quote reserve = pool balance + signed virtual offset, as in the Pump SDK
+    // (quoteReserve.add(virtualQuoteReserves)). A negative offset must lower the reserve.
     let virtual_quote = i128::from_le_bytes(data[245..261].try_into().unwrap());
-    let virtual_quote = u64::try_from(virtual_quote.max(0)).map_err(|_| HiveError::Overflow)?;
     let base_amount = pool_balance(base_ta, expected, base, programs[0])?;
     let quote_amount = pool_balance(quote_ta, expected, quote, programs[1])?;
+    let effective = i128::from(quote_amount)
+        .checked_add(virtual_quote)
+        .ok_or(HiveError::Overflow)?;
+    require!(effective > 0, HiveError::BadTradeAccounts);
     Ok([
         base_amount,
-        quote_amount
-            .checked_add(virtual_quote)
-            .ok_or(HiveError::Overflow)?,
+        u64::try_from(effective).map_err(|_| HiveError::Overflow)?,
     ])
 }
 

@@ -321,6 +321,15 @@ describe("keeper cycle", () => {
     expect(chain.sent).not.toContain("commit");
   });
 
+  it("skips targets whose market cannot be bought before persisting the selection", async () => {
+    const chain = new FakeChain();
+    (chain as unknown as { canBuyTarget: (m: string) => Promise<boolean> }).canBuyTarget = async (m) => m !== "C";
+    const store = new MemStore();
+    const out = await tick(deps(chain, store));
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["D", "B"] });
+    expect(store.snaps.get(0)!.result.targets).toEqual(["D", "B"]);
+  });
+
   it("reuses the stored snapshot so a restart commits the same ranking", async () => {
     const chain = new FakeChain();
     const store = new MemStore();

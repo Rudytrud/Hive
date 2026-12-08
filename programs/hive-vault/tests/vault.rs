@@ -1748,3 +1748,23 @@ fn own_fills_advance_the_price_reference() {
         HiveError::PriceMoved,
     );
 }
+
+/// Codex re-review: a negative PumpSwap virtual quote offset must lower the effective reserve
+/// (the SDK adds it signed), not be clamped to zero.
+#[test]
+fn swap_reference_applies_negative_virtual_reserves() {
+    let mut env = Env::new();
+    env.complete(env.hive, NATIVE);
+    env.svm.airdrop(&env.vault, 4 * SOL).unwrap();
+    let keeper = env.keeper.insecure_clone();
+    let pool = pool_address(env.hive, NATIVE).0;
+    let mut pool_account = env.svm.get_account(&pool).unwrap();
+    pool_account.data[245..261].copy_from_slice(&(-i128::from(SOL_RESERVE)).to_le_bytes());
+    env.svm.set_account(pool, pool_account.clone()).unwrap();
+    expect_err(env.commit(&keeper, &[]), HiveError::BadTradeAccounts);
+
+    pool_account.data[245..261].copy_from_slice(&(-i128::from(SOL_RESERVE / 2)).to_le_bytes());
+    env.svm.set_account(pool, pool_account).unwrap();
+    env.commit(&keeper, &[]).unwrap();
+    assert_eq!(env.cycle(0).hive_ref, [BASE_RESERVE, SOL_RESERVE / 2]);
+}

@@ -193,6 +193,18 @@ export class SolanaChainClient implements ChainClient {
     return !!m.pool && !!cfg && cfg.data[CONFIG_OFFSETS.pumpswapEnabled] === 1;
   }
 
+  async canBuyTarget(mint: string): Promise<boolean> {
+    try {
+      await this.marketKeys(new PublicKey(mint), this.hiveMint);
+    } catch {
+      return false;
+    }
+    const m = await this.market(new PublicKey(mint), this.hiveMint);
+    if (!m?.complete) return true;
+    const cfg = await this.conn.getAccountInfo(this.config);
+    return !!cfg && cfg.data[CONFIG_OFFSETS.pumpswapEnabled] === 1;
+  }
+
   private curvePda(mint: PublicKey) {
     return PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), mint.toBuffer()], PUMP_PROGRAM_ID)[0];
   }
@@ -309,11 +321,13 @@ export class SolanaChainClient implements ChainClient {
   private forwardKeys(buy: TransactionInstruction): AccountMeta[] {
     return buy.keys.map((k) => (k.pubkey.equals(this.vaultPda) ? { ...k, isSigner: false } : k));
   }
-  /** Every buy measures the vault's canonical wSOL account, so it must exist (keeper pays rent once). */
-  private async ensureWsol(): Promise<PublicKey> {
+  /**
+   * Every buy measures the vault's canonical wSOL account. unwrap_sol is permissionless, so anyone can
+   * close it between transactions: recreate it idempotently inside the buy transaction itself.
+   */
+  private wsolIx(): { wsol: PublicKey; create: TransactionInstruction } {
     const wsol = this.wsolAta();
-    await this.ensureAta(wsol, NATIVE_MINT, TOKEN_PROGRAM_ID);
-    return wsol;
+    return { wsol, create: createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, wsol, this.vaultPda, NATIVE_MINT, TOKEN_PROGRAM_ID) };
   }
 
   async buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null> {
@@ -325,10 +339,10 @@ export class SolanaChainClient implements ChainClient {
     // accumulator, fee ATAs) comes from native SOL and still counts against max_sol on-chain.
     const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxLamports), u64(minOut), vecU8(buy.data)]);
     await this.ensureAta(ata, this.hiveMint, tokenProgram);
-    const wsol = await this.ensureWsol();
+    const { wsol, create } = this.wsolIx();
     const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(SystemProgram.programId), meta(TOKEN_PROGRAM_ID), ...this.forwardKeys(buy)];
     await this.prefundBuyAccounts(buy, [this.hiveMint, NATIVE_MINT]);
-    return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
+    return this.send([create, { programId: this.program, keys, data }], onSigned, 600_000);
   }
 
   async buyTarget(cycleId: number, index: number, maxHive: bigint, onSigned: OnSigned): Promise<string | null> {
@@ -342,10 +356,10 @@ export class SolanaChainClient implements ChainClient {
     const solAllowance = cy.slotSolBudget - cy.solSpentTarget[index] < 5_000_000n ? cy.slotSolBudget - cy.solSpentTarget[index] : 5_000_000n;
     const data = Buffer.concat([ix8("buy_target"), Buffer.from([index]), u64(maxHive), u64(solAllowance), u64(minOut), vecU8(buy.data)]);
     await this.ensureAta(ata, mint, tokenProgram);
-    const wsol = await this.ensureWsol();
+    const { wsol, create } = this.wsolIx();
     const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(TOKEN_PROGRAM_ID), ...this.forwardKeys(buy)];
     await this.prefundBuyAccounts(buy, [mint, this.hiveMint]);
-    return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
+    return this.send([create, { programId: this.program, keys, data }], onSigned, 600_000);
   }
 
   reassignToBurn(cycleId: number, index: number, onSigned: OnSigned): Promise<string> {

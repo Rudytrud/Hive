@@ -46,6 +46,8 @@ export interface ChainClient {
   collectFees(onSigned: OnSigned): Promise<string | null>;
   /** False when $HIVE cannot be bought by the keeper (e.g. graduated to PumpSwap). Optional: assumed true. */
   canBuyHive?(): Promise<boolean>;
+  /** False when a target's market cannot be bought now (curve complete, pool not migrated yet). Optional: assumed true. */
+  canBuyTarget?(mint: string): Promise<boolean>;
   commitTargets(snapshotHash: string, targets: string[], onSigned: OnSigned): Promise<string>;
   buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null>;
   buyTarget(cycleId: number, index: number, maxHive: bigint, onSigned: OnSigned): Promise<string | null>;
@@ -225,7 +227,7 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
 
     if (chain.canBuyHive && !(await chain.canBuyHive())) {
       // Opening a cycle would only cost fees and rent: nothing could be bought.
-      return { kind: "waiting", reason: "$HIVE cannot be bought by the keeper (graduated to PumpSwap; that route is not implemented)." };
+      return { kind: "waiting", reason: "$HIVE cannot be bought by the keeper (curve complete but not migrated to PumpSwap yet, or the PumpSwap route is disabled)." };
     }
 
     cycleId = vault.nextCycleId;
@@ -233,7 +235,12 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     let saved = await store.getSnapshot(cycleId);
     if (!saved) {
       const snapshot = await deps.buildSnapshot(await chain.currentSlot());
-      const result = rank(snapshot, config.ranking);
+      const ranked = rank(snapshot, config.ranking);
+      // Drop targets whose market cannot be bought right now before the selection is persisted:
+      // a graduated-but-unmigrated coin would otherwise make every commit retry fail.
+      const ready = await Promise.all(ranked.targets.map((t) => (chain.canBuyTarget ? chain.canBuyTarget(t) : Promise.resolve(true))));
+      const result = { ...ranked, targets: ranked.targets.filter((_, i) => ready[i]) };
+      if (result.targets.length !== ranked.targets.length) log("ranking.skipped_unready", { cycleId, skipped: ranked.targets.filter((_, i) => !ready[i]) });
       await store.saveSnapshot(cycleId, canonicalize(snapshot), result, config.ranking);
       saved = { canonicalJson: canonicalize(snapshot), result };
       log("ranking.done", { cycleId, hash: result.snapshotHash, targets: result.targets });
