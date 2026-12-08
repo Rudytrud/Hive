@@ -32,7 +32,7 @@ export const serverEnvSchema = publicEnvSchema.extend({
   SOLANA_RPC_FALLBACK_URLS: z.string().optional(),
   HELIUS_API_KEY: z.string().optional(),
   DATABASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
-  METADATA_STORAGE: z.enum(["pinata", "none"]).default("none"),
+  METADATA_STORAGE: z.enum(["pinata", "database", "none"]).default("none"),
   PINATA_JWT: z.string().optional(),
   PINATA_GATEWAY: z.string().default("https://gateway.pinata.cloud"),
 });

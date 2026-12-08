@@ -219,3 +219,16 @@ export const launchAttempts = hive.table("launch_attempts", {
   signature: text("signature"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
+
+/**
+ * Self-hosted token metadata for deployments without IPFS pinning (METADATA_STORAGE=database, meant for devnet
+ * and previews). Served from /api/metadata/<id> and /api/metadata/<id>/image. The image is base64 so the row
+ * stays plain JSON-friendly; uploads are capped by the launch form's image limit.
+ */
+export const metadataBlobs = hive.table("metadata_blobs", {
+  id: text("id").primaryKey(),
+  metadata: jsonb("metadata").notNull(),
+  imageType: text("image_type").notNull(),
+  imageBase64: text("image_base64").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});

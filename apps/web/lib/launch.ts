@@ -1,12 +1,12 @@
-import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { creatorVaultPda, feeSharingConfigPda, getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_SDK } from "@pump-fun/pump-sdk";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ComputeBudgetProgram, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 
 /**
  * Builds a real Pump.fun create_v2 for a coin quoted in $HIVE, using the official SDK.
  * Nothing here is simulated or mocked. STATUS: compiles against @pump-fun/pump-sdk 4.3.1;
- * not yet run against a cluster (see docs/RESEARCH.md, "Unverified").
+ * Run end to end on devnet by scripts/e2e-launch.ts (docs/DEVNET-RUN.md).
  */
 export class LaunchError extends Error {
   constructor(public code: "no_quote" | "insufficient_sol" | "insufficient_hive" | "simulation" | "too_large" | "rpc", message: string) {
@@ -82,8 +82,12 @@ export async function planLaunch(args: {
   }
 
   // Second transaction: route a fixed share of this coin's creator fees to the Hive treasury.
+  // DistributeCreatorFeesV2 (run inside updateFeeSharesV2) reads the curve creator vault's $HIVE account, which
+  // only exists after the first trade. Create it first, or a fresh coin's fee-share update fails (InvalidAccountData).
+  const creatorVault = creatorVaultPda(feeSharingConfigPda(mint.publicKey));
   const feeShareIxs = [
     await PUMP_SDK.createFeeSharingConfig({ creator, mint: mint.publicKey, pool: null }),
+    createAssociatedTokenAccountIdempotentInstruction(creator, getAssociatedTokenAddressSync(hiveMint, creatorVault, true, quoteTokenProgram), creatorVault, hiveMint, quoteTokenProgram),
     await PUMP_SDK.updateFeeSharesV2({
       authority: creator,
       mint: mint.publicKey,

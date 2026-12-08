@@ -22,7 +22,7 @@ export default async function Home() {
   const nextCycle = Math.min(3, rows.filter((t) => t.eligible).length);
   const figures = [
     { label: "Paired tokens", value: down ? "n/a" : String(s?.pairedTokens ?? 0) },
-    { label: "Treasury", value: vault === null ? (isLive ? "n/a" : sol(0n)) : sol(vault, 1) },
+    { label: "Treasury", value: vault === null ? (isLive ? "n/a" : sol(0n)) : sol(vault, 2) },
     { label: "Tokens in next cycle", value: down ? "n/a" : String(nextCycle) },
   ];
 

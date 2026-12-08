@@ -41,3 +41,7 @@ export const pct = (bps: number) => `${bps > 0 ? "+" : ""}${(bps / 100).toFixed(
 
 const DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hour12: false });
 export const utc = (d: string | Date) => `${DATE.format(new Date(d))} UTC`;
+
+/** Ledger label for an asset column: SOL, the token's symbol, $HIVE for the $HIVE mint, else "Token". */
+export const assetLabel = (asset: string, symbol: string | null, hiveMint?: string) =>
+  asset === "SOL" ? "SOL" : symbol ? `$${symbol}` : hiveMint && asset === hiveMint ? "$HIVE" : "Token";
