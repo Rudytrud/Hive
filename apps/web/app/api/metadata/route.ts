@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "@hive/config";
+import { count, gt } from "drizzle-orm";
 import { getDb, metadataBlobs } from "@hive/database";
 import { isLive } from "@/lib/env";
 import { imageProblem, launchSchema } from "@/lib/launch-schema";
@@ -17,6 +18,9 @@ function limited(ip: string, max = 6, windowMs = 60_000): boolean {
   hits.set(ip, recent);
   return recent.length > max;
 }
+const DB_IMAGE_MAX_BYTES = 512 * 1024;
+const DB_MAX_PER_HOUR = 60;
+const DB_MAX_TOTAL = 2_000;
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status });
 
 /**
@@ -55,7 +59,16 @@ export async function POST(req: Request) {
   if (useDb) {
     const db = getDb();
     if (!db) return fail(503, "Metadata storage is not configured on this deployment.");
+    // Database storage is for devnet and previews. Bound what anonymous uploads can add: small images only, and a
+    // deployment-wide hourly and total row cap (the per-IP limiter above is per instance and best-effort).
+    if (file.size > DB_IMAGE_MAX_BYTES) return fail(400, "On this deployment images are limited to 512 KB. Use a smaller file.");
     try {
+      const hourAgo = new Date(Date.now() - 3_600_000);
+      const [[recent], [total]] = await Promise.all([
+        db.select({ n: count() }).from(metadataBlobs).where(gt(metadataBlobs.createdAt, hourAgo)),
+        db.select({ n: count() }).from(metadataBlobs),
+      ]);
+      if (recent.n >= DB_MAX_PER_HOUR || total.n >= DB_MAX_TOTAL) return fail(429, "Uploads are paused on this deployment. Try again later.");
       const id = randomUUID();
       const origin = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || new URL(req.url).origin;
       const imageUrl = `${origin}/api/metadata/${id}/image`;

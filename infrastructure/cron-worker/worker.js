@@ -16,7 +16,10 @@ async function call(env, path) {
   if (env.VERCEL_BYPASS) headers["x-vercel-protection-bypass"] = env.VERCEL_BYPASS;
   const started = Date.now();
   try {
-    const res = await fetch(new URL(path, env.TARGET_URL), { method: "POST", headers });
+    const url = new URL(path, env.TARGET_URL);
+    if (url.protocol !== "https:") throw new Error("TARGET_URL must be https");
+    // Never follow redirects: the bypass header must not reach another origin. A redirect is a failed tick.
+    const res = await fetch(url, { method: "POST", headers, redirect: "manual" });
     const body = (await res.text()).slice(0, 300);
     console.log(JSON.stringify({ path, status: res.status, ms: Date.now() - started, body }));
   } catch (err) {

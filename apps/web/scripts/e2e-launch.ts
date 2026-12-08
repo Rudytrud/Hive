@@ -70,6 +70,7 @@ async function page(path: string, expect?: string) {
 }
 
 async function main() {
+  if ((await connection.getGenesisHash()) !== "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG") throw new Error("SOLANA_RPC_URL is not devnet. Refusing to run.");
   const name = `Hive E2E ${new Date().toISOString().slice(11, 16).replace(":", "")}`;
   const symbol = "HE2E";
   const form = new FormData();
