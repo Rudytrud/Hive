@@ -40,17 +40,16 @@ export function Nav() {
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
-    <header className={`fixed inset-x-0 top-0 z-40 border-b border-line transition-[background-color,backdrop-filter] duration-300 ${scrolled || open ? "bg-page/85 backdrop-blur-xl" : "bg-transparent"}`}>
-      <div className="shell flex h-[5.5rem] items-center gap-6">
+    <header data-scrolled={scrolled || undefined} className={`site-nav fixed inset-x-0 top-0 z-40 border-b transition-[background-color,backdrop-filter,border-color] duration-500 ${scrolled || open ? "border-line bg-page/80 backdrop-blur-xl backdrop-saturate-150" : "border-transparent bg-transparent"}`}>
+      <div className="site-nav__bar shell flex items-center gap-6">
         <Link href="/" aria-label="Hive home" className="shrink-0">
           <Logo />
         </Link>
 
         <nav aria-label="Main" className="mx-auto hidden items-center gap-[clamp(1.25rem,3.6vw,4.25rem)] lg:flex">
           {LINKS.map((l) => (
-            <Link key={l.href} href={l.href} aria-current={active(l.href) ? "page" : undefined} className={`relative py-2 text-[1.0625rem] transition-colors duration-200 ${active(l.href) ? "font-medium text-ink" : "text-ink/85 hover:text-ink"}`}>
+            <Link key={l.href} href={l.href} aria-current={active(l.href) ? "page" : undefined} className={`nav-link relative py-2 text-[1.0625rem] ${active(l.href) ? "text-ink" : "text-ink/80"}`}>
               {l.label}
-              {active(l.href) && <span aria-hidden="true" className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-amber" />}
             </Link>
           ))}
         </nav>

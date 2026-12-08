@@ -34,7 +34,7 @@ const icons = {
   ),
 };
 
-const STEPS: Array<{ key: keyof typeof icons; label: string }> = [
+export const STEPS: Array<{ key: keyof typeof icons; label: string }> = [
   { key: "trading", label: "Trading activity" },
   { key: "fees", label: "Creator fees" },
   { key: "treasury", label: "Treasury" },
@@ -47,38 +47,27 @@ const R = 37;
 const angle = (i: number) => -90 + i * 72;
 const at = (deg: number, r = R): [number, number] => [C + r * Math.cos((deg * Math.PI) / 180), C + r * Math.sin((deg * Math.PI) / 180)];
 
-export function FlywheelDiagram() {
+export function FlywheelDiagram({ active = -1 }: { active?: number }) {
   return (
     <div className="relative mx-auto aspect-square w-full max-w-[46rem]" role="img" aria-label="Flywheel: trading activity creates creator fees, fees fill the treasury, the treasury funds buybacks, buybacks are burned, and burns feed back into trading">
       <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" aria-hidden="true">
-        <defs>
-          <marker id="fw-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-            <path d="M1.5 1.5 8 5 1.5 8.5" fill="none" stroke="#c8881a" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </marker>
-        </defs>
         <circle cx={C} cy={C} r="19.5" fill="#fbf6f0" stroke="#ece3d8" strokeWidth="0.25" />
         {STEPS.map((_, i) => {
           // Leave room for the cards at each end of the arc.
           const [x1, y1] = at(angle(i) + 23);
           const [x2, y2] = at(angle(i + 1) - 24);
+          const heading = angle(i + 1) - 24 + 90; // direction of travel where the arc ends
           return (
-            <path
-              key={i}
-              d={`M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`}
-              fill="none"
-              stroke="#c8881a"
-              strokeWidth="0.42"
-              strokeLinecap="round"
-              markerEnd="url(#fw-arrow)"
-              pathLength={1}
-              strokeDasharray="1"
-              style={{ animation: `arc-draw 900ms cubic-bezier(0.16,1,0.3,1) ${500 + i * 220}ms both` }}
-            />
+            <g key={i} style={{ ["--i" as string]: i }}>
+              <path d={`M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`} fill="none" stroke="#c8881a" strokeWidth="0.42" strokeLinecap="round" pathLength={1} strokeDasharray="1" className="flywheel__arc" />
+              {/* The arrowhead is its own shape so it only appears once its line has arrived. */}
+              <path d="M -1.7 -1.35 L 0 0 L -1.7 1.35" fill="none" stroke="#c8881a" strokeWidth="0.42" strokeLinecap="round" strokeLinejoin="round" transform={`translate(${x2.toFixed(2)} ${y2.toFixed(2)}) rotate(${heading})`} className="flywheel__head" />
+            </g>
           );
         })}
       </svg>
 
-      <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
+      <div className="flywheel__core absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
         <LogoMark size={64} className="h-[clamp(2.5rem,7vw,4.5rem)] w-[clamp(2.5rem,7vw,4.5rem)]" />
         <span className="display mt-1 text-[clamp(1.5rem,4vw,3rem)] leading-none">Hive</span>
       </div>
@@ -86,13 +75,12 @@ export function FlywheelDiagram() {
       {STEPS.map((s, i) => {
         const [x, y] = at(angle(i));
         return (
-          <div
-            key={s.key}
-            className="card absolute flex aspect-square w-[23%] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-[6%] px-2 text-center transition-transform duration-500 ease-out-expo hover:-translate-y-[calc(50%+4px)]"
-            style={{ left: `${x}%`, top: `${y}%` }}
-          >
-            <span className="block w-[40%] text-ink">{icons[s.key]}</span>
-            <span className="text-[clamp(0.75rem,1.55vw,1.375rem)] font-medium leading-[1.15] tracking-[-0.01em]">{s.label}</span>
+          <div key={s.key} className="absolute aspect-square w-[23%] -translate-x-1/2 -translate-y-1/2" style={{ left: `${x}%`, top: `${y}%` }}>
+            {/* The wrapper holds the position; the surface carries the motion so it never slides from under the pointer. */}
+            <div data-on={active === i || undefined} className="flywheel__card card flex h-full w-full flex-col items-center justify-center gap-[6%] px-2 text-center">
+              <span className="block w-[40%] text-ink">{icons[s.key]}</span>
+              <span className="text-[clamp(0.75rem,1.55vw,1.375rem)] font-medium leading-[1.15] tracking-[-0.01em]">{s.label}</span>
+            </div>
           </div>
         );
       })}

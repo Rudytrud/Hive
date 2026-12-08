@@ -19,7 +19,8 @@ const SLOTS = [
  */
 export function Network({ tokens }: { tokens: NetworkToken[] }) {
   return (
-    <div className="relative mx-auto aspect-[972/790] w-full max-w-[54rem]">
+    <div className="network relative mx-auto aspect-[972/790] w-full max-w-[54rem]">
+      <div aria-hidden="true" className="network__glow absolute left-1/2 top-[52%] h-[46%] w-[46%] -translate-x-1/2 -translate-y-1/2 rounded-full" />
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/hive-network.jpg"
@@ -27,12 +28,12 @@ export function Network({ tokens }: { tokens: NetworkToken[] }) {
         width={1944}
         height={1580}
         loading="lazy"
-        className="absolute inset-0 h-full w-full object-cover [mask-image:radial-gradient(ellipse_at_center,#000_48%,transparent_72%)]"
+        className="network__art absolute inset-0 h-full w-full object-cover [mask-image:radial-gradient(ellipse_at_center,#000_48%,transparent_72%)]"
       />
       {SLOTS.map((slot, i) => {
         const t = tokens[i];
         return (
-          <div key={i} className="absolute -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${slot.left}%`, top: `${slot.top}%` }}>
+          <div key={i} className="network__label absolute -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${slot.left}%`, top: `${slot.top}%`, ["--i" as string]: i }}>
             {t ? (
               <Link href={`/coins/${t.mint}`} className="text-[clamp(0.75rem,1.35vw,1.25rem)] font-medium uppercase tracking-[0.14em] text-ink hover:text-amber">
                 {t.symbol.slice(0, 8)}

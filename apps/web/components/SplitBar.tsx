@@ -5,7 +5,7 @@ export function SplitBar() {
   const slot = (PROTOCOL.ecosystemSharePct / PROTOCOL.targets).toFixed(2).replace(/\.?0+$/, "");
   return (
     <figure>
-      <div className="flex h-16 w-full gap-1.5" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
+      <div className="splitbar flex h-16 w-full gap-1.5" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
         <div className="flex items-center rounded-l-full rounded-r-xl px-7 text-base font-semibold text-ink" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "linear-gradient(180deg,#fbd062,#f5b82e)" }}>
           $HIVE {PROTOCOL.hiveSharePct}%
         </div>
