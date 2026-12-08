@@ -5,11 +5,11 @@ import { cluster } from "@/lib/env";
 
 export function PageHeader({ title, lede, children }: { title: string; lede: string; children?: ReactNode }) {
   return (
-    <div className="shell pb-8 pt-12 md:pt-16">
-      <div className="flex flex-wrap items-end justify-between gap-6">
+    <div className="shell pb-10 pt-32 md:pt-40">
+      <div className="flex flex-wrap items-end justify-between gap-6" data-enter>
         <div>
-          <h1 className="text-[clamp(1.75rem,3.2vw,2.5rem)] font-semibold leading-[1.1]">{title}</h1>
-          <p className="mt-3 max-w-[62ch] text-base leading-relaxed text-muted">{lede}</p>
+          <h1 className="display text-[clamp(2.75rem,5.4vw,4.5rem)] leading-[0.98]">{title}</h1>
+          <p className="mt-5 max-w-[60ch] text-[1.0625rem] leading-relaxed text-[#b9b6ae]">{lede}</p>
         </div>
         {children}
       </div>
@@ -19,9 +19,9 @@ export function PageHeader({ title, lede, children }: { title: string; lede: str
 
 export function Section({ title, aside, children, id }: { title: string; aside?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section id={id} className="shell py-8">
+    <section id={id} className="shell py-10">
       <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-        <h2 className="text-lg font-semibold">{title}</h2>
+        <h2 className="display text-[1.875rem] leading-tight">{title}</h2>
         {aside && <div className="text-sm text-muted">{aside}</div>}
       </div>
       {children}
@@ -34,9 +34,9 @@ export function Figures({ items }: { items: Array<{ label: string; value: string
   return (
     <dl className="grid grid-cols-2 border-y border-line md:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
       {items.map((it, i) => (
-        <div key={it.label} className={`flex flex-col-reverse gap-1.5 px-0 py-5 pr-4 lg:px-5 lg:first:pl-0 ${i > 0 ? "lg:border-l lg:border-line" : ""}`}>
+        <div key={it.label} className={`flex flex-col-reverse gap-1.5 px-0 py-6 pr-4 lg:px-6 lg:first:pl-0 ${i > 0 ? "lg:border-l lg:border-line" : ""}`}>
           <dt className="text-sm text-muted lg:whitespace-nowrap">{it.label}</dt>
-          <dd className="num text-[1.375rem] font-semibold tracking-[-0.02em]">
+          <dd className="num font-[family-name:var(--font-display)] text-[2rem] font-medium leading-none tracking-[-0.01em]">
             {it.value}
             {it.note && <span className="ml-1.5 text-sm font-normal text-muted">{it.note}</span>}
           </dd>
@@ -48,11 +48,11 @@ export function Figures({ items }: { items: Array<{ label: string; value: string
 
 export function Empty({ title, body, action }: { title: string; body: string; action?: { href: string; label: string } }) {
   return (
-    <div className="flex flex-col items-start gap-3 border border-dashed border-line px-6 py-10">
+    <div className="flex flex-col items-start gap-3 border border-line bg-[linear-gradient(180deg,#1b1b1a,#161615)] px-8 py-12">
       <svg width="34" height="38" viewBox="0 0 34 38" fill="none" aria-hidden="true">
-        <path d="M17 1.5l15 8.6v17.8l-15 8.6-15-8.6V10.1z" stroke="#45443f" strokeWidth="1.5" />
+        <path d="M17 1.5l15 8.6v17.8l-15 8.6-15-8.6V10.1z" stroke="#8a6a1c" strokeWidth="1.25" />
       </svg>
-      <h3 className="text-base font-semibold">{title}</h3>
+      <h3 className="display mt-2 text-[1.625rem] leading-tight">{title}</h3>
       <p className="max-w-[56ch] text-[0.9375rem] leading-relaxed text-muted">{body}</p>
       {action && (
         <Link href={action.href} className="btn btn-quiet mt-2">

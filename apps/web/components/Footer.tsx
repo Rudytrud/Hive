@@ -32,7 +32,7 @@ function Address({ label, value }: { label: string; value?: string }) {
 
 export function Footer() {
   return (
-    <footer className="mt-24 border-t border-line">
+    <footer className="relative z-10 mt-10 border-t border-line bg-carbon">
       <div className="shell grid gap-12 py-14 md:grid-cols-[1.1fr_1fr_1.4fr]">
         <div>
           <LogoMark size={36} />

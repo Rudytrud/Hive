@@ -27,13 +27,13 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
 
   if (res.state === "prelaunch") {
     return (
-      <div className="shell py-16">
+      <div className="shell pb-16 pt-36">
         <Empty title="Token pages open at launch" body="Hive is in prelaunch, so no tokens are indexed yet. Once $HIVE is live, this address will show the token if its bonding curve is quoted in $HIVE." action={{ href: "/explore", label: "Back to Explore" }} />
         <p className="mt-6"><CopyAddress value={mint} full /></p>
       </div>
     );
   }
-  if (res.state === "error") return <div className="shell py-16"><LoadError message={res.message} /></div>;
+  if (res.state === "error") return <div className="shell pb-16 pt-36"><LoadError message={res.message} /></div>;
   if (!res.data) notFound();
 
   const { token: t, flywheel, history, transactions, candles } = res.data;
@@ -46,11 +46,11 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
 
   return (
     <>
-      <div className="shell flex flex-wrap items-start justify-between gap-6 pb-6 pt-12">
+      <div className="shell flex flex-wrap items-start justify-between gap-6 pb-6 pt-32">
         <div className="flex items-center gap-4">
           <TokenAvatar image={t.image} symbol={t.symbol} size={56} />
           <div>
-            <h1 className="text-[clamp(1.5rem,3vw,2.125rem)] font-semibold leading-tight">
+            <h1 className="display text-[clamp(2.25rem,4.4vw,3.5rem)] leading-none">
               {t.name ?? "Unnamed"} <span className="text-muted">${t.symbol ?? "?"}</span>
             </h1>
             <CopyAddress value={t.mint} />

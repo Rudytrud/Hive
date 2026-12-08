@@ -12,6 +12,7 @@
   --color-danger: #e5674f;
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-display: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -51,7 +52,10 @@ h1,
 h2,
 h3 {
   text-wrap: balance;
-  letter-spacing: -0.022em;
+}
+h2:not(.display),
+h3:not(.display) {
+  letter-spacing: -0.015em;
 }
 p {
   text-wrap: pretty;
@@ -75,48 +79,79 @@ a {
   padding-inline: clamp(1.25rem, 4vw, 2.5rem);
 }
 
-/* Buttons take the cut corners of a hexagon cell instead of a pill. */
+/* Display voice: a high-contrast serif, set large and tight. */
+.display {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.022em;
+  font-feature-settings: "liga", "dlig";
+}
+.display em {
+  font-style: italic;
+  font-weight: 500;
+  color: var(--color-honey);
+}
+
+/* Buttons: sharp, tall, quiet. The primary is polished metal, with a sheen that crosses on hover. */
 .btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  min-height: 2.75rem;
-  padding: 0 1.25rem;
-  font-size: 0.9375rem;
+  gap: 0.6rem;
+  min-height: 3rem;
+  padding: 0 1.6rem;
+  font-size: 0.875rem;
   font-weight: 550;
-  letter-spacing: -0.005em;
+  letter-spacing: 0.015em;
   white-space: nowrap;
-  clip-path: polygon(0.6rem 0, calc(100% - 0.6rem) 0, 100% 50%, calc(100% - 0.6rem) 100%, 0.6rem 100%, 0 50%);
-  transition: background-color 160ms var(--ease-out-expo), color 160ms var(--ease-out-expo), transform 160ms var(--ease-out-expo);
+  overflow: hidden;
+  border: 1px solid transparent;
+  transition: background-color 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo), color 220ms var(--ease-out-expo), transform 220ms var(--ease-out-expo), box-shadow 220ms var(--ease-out-expo);
 }
 .btn:active {
   transform: translateY(1px);
 }
 .btn-primary {
-  background: var(--color-honey);
-  color: var(--color-carbon);
+  color: #171204;
+  background: linear-gradient(180deg, #ffd35c 0%, #f5b82e 42%, #d99a1c 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 28px -12px rgba(245, 184, 46, 0.55);
+}
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.55) 50%, transparent 65%);
+  transform: translateX(-120%);
+  transition: transform 700ms var(--ease-out-expo);
+}
+.btn-primary:hover::after {
+  transform: translateX(120%);
 }
 .btn-primary:hover {
-  background: #ffc94a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 14px 34px -12px rgba(245, 184, 46, 0.7);
 }
+.btn-ghost,
 .btn-quiet {
-  background: var(--color-raised);
   color: var(--color-ivory);
+  background: rgba(245, 242, 234, 0.03);
+  border-color: rgba(245, 242, 234, 0.22);
 }
+.btn-ghost:hover,
 .btn-quiet:hover {
-  background: #2d2d2b;
+  border-color: var(--color-honey);
+  background: rgba(245, 184, 46, 0.07);
 }
 .btn[aria-disabled="true"],
 .btn:disabled {
   background: var(--color-raised);
-  color: #7d7d7b;
+  border-color: transparent;
+  box-shadow: none;
+  color: #8a8a88;
   cursor: not-allowed;
 }
-/* clip-path hides outlines, so focus is drawn as a filter instead. */
-.btn:focus-visible {
-  outline: none;
-  filter: drop-shadow(0 0 0 var(--color-ivory)) drop-shadow(0 0 0.15rem var(--color-honey));
+.btn:disabled::after {
+  display: none;
 }
 
 .field {
@@ -169,8 +204,11 @@ table.ledger td {
   border-bottom: 1px solid #242422;
   white-space: nowrap;
 }
+table.ledger tbody tr {
+  transition: background-color 180ms ease;
+}
 table.ledger tbody tr:hover td {
-  background: #191918;
+  background: #1a1917;
 }
 
 /* Travelling light on the mechanism diagram. */
@@ -179,11 +217,46 @@ table.ledger tbody tr:hover td {
     offset-distance: 100%;
   }
 }
-@keyframes cell-rise {
+/* Page transition: each cell turns over in depth. */
+@keyframes cell-cover {
+  from {
+    transform: rotateY(-92deg) scale(0.86);
+    opacity: 0;
+  }
+  to {
+    transform: rotateY(0) scale(1.03);
+    opacity: 1;
+  }
+}
+@keyframes cell-reveal {
+  from {
+    transform: rotateY(0) scale(1.03);
+    opacity: 1;
+  }
+  to {
+    transform: rotateY(92deg) scale(0.86);
+    opacity: 0;
+  }
+}
+/* The one entrance on load: the hero copy settles out of soft focus. */
+@keyframes hero-enter {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translateY(18px);
+    filter: blur(10px);
   }
+}
+[data-enter] > * {
+  animation: hero-enter 1100ms var(--ease-out-expo) both;
+}
+[data-enter] > *:nth-child(2) {
+  animation-delay: 140ms;
+}
+[data-enter] > *:nth-child(3) {
+  animation-delay: 260ms;
+}
+[data-enter] > *:nth-child(4) {
+  animation-delay: 380ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
