@@ -52,6 +52,11 @@ export const keeperEnvSchema = serverEnvSchema.extend({
   MAX_SLIPPAGE_BPS: z.coerce.number().int().min(1).max(2000).default(300),
   ALERT_WEBHOOK_URL: optionalUrl,
   HEALTH_PORT: z.coerce.number().int().default(8787),
+  /** Optional address lookup table with the static accounts of buy transactions (keeps them under 1232 bytes). */
+  KEEPER_LOOKUP_TABLE: z.string().optional(),
+  /** Ranking overrides for devnet testing only. Unset = the documented defaults. */
+  RANKING_MIN_REAL_BUYERS: z.coerce.number().int().min(1).optional(),
+  RANKING_MIN_AGE_SLOTS: z.coerce.number().int().min(0).optional(),
 });
 export type KeeperEnv = z.infer<typeof keeperEnvSchema>;
 

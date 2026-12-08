@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import bs58 from "bs58";
 import type { ChainClient, CycleView, OnSigned, TxStatus, VaultView } from "./index";
@@ -31,7 +31,13 @@ export class SolanaChainClient implements ChainClient {
   readonly config: PublicKey;
   readonly vaultPda: PublicKey;
 
-  constructor(rpcUrl: string, private program: PublicKey, private hiveMint: PublicKey, private keeper: Keypair, private slippagePct: number) {
+  private lookupTables: AddressLookupTableAccount[] | null = null;
+
+  /**
+   * lookupTable: optional address lookup table holding the static accounts (Pump program, global, fee config, ...).
+   * Buy transactions forward ~25-30 Pump accounts; without a table they can exceed the 1232-byte limit.
+   */
+  constructor(rpcUrl: string, private program: PublicKey, private hiveMint: PublicKey, private keeper: Keypair, private slippagePct: number, private lookupTable?: PublicKey) {
     this.conn = new Connection(rpcUrl, "confirmed");
     this.sdk = new OnlinePumpSdk(this.conn);
     this.config = PublicKey.findProgramAddressSync([Buffer.from("config")], program)[0];
@@ -105,24 +111,90 @@ export class SolanaChainClient implements ChainClient {
     return s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized" ? "confirmed" : "unknown";
   }
 
+  private async tables(): Promise<AddressLookupTableAccount[]> {
+    if (this.lookupTables) return this.lookupTables;
+    if (!this.lookupTable) return (this.lookupTables = []);
+    const t = (await this.conn.getAddressLookupTable(this.lookupTable)).value;
+    if (!t) throw new Error(`address lookup table ${this.lookupTable.toBase58()} not found`);
+    return (this.lookupTables = [t]);
+  }
+
+  /**
+   * Creates the vault's token account in its own transaction when missing, so buy transactions stay small.
+   * Idempotent, so its signature is deliberately not recorded as the step's signature: recovery must
+   * only ever resolve the buy itself.
+   */
+  private async ensureAta(ata: PublicKey, mint: PublicKey, tokenProgram: PublicKey): Promise<void> {
+    if (await this.conn.getAccountInfo(ata)) return;
+    await this.send([createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, this.vaultPda, mint, tokenProgram)], async () => {}, 60_000);
+  }
+
+  /**
+   * A Pump buy quoted in a pump coin creates missing fee/creator token accounts inside the CPI and bills
+   * the buyer (the vault) ~2 mSOL each. buy_target only allows a tiny SOL allowance, so the first buy of a
+   * new paired coin reverted with OverBudget (seen on devnet). The keeper pre-creates those accounts and
+   * pays their rent itself, so the vault's SOL is never used for it.
+   */
+  private async prefundBuyAccounts(buy: TransactionInstruction, mints: PublicKey[]): Promise<void> {
+    const keys = buy.keys.map((k) => k.pubkey);
+    const infos = await this.conn.getMultipleAccountsInfo(keys);
+    const missing = new Set(keys.filter((k, i) => !infos[i] && buy.keys[i].isWritable).map((k) => k.toBase58()));
+    if (missing.size === 0) return;
+    const programs = await Promise.all(mints.map(async (m) => (await this.conn.getAccountInfo(m))!.owner));
+    const create: TransactionInstruction[] = [];
+    for (const owner of keys) {
+      for (let j = 0; j < mints.length; j++) {
+        const ata = getAssociatedTokenAddressSync(mints[j], owner, true, programs[j]);
+        if (missing.has(ata.toBase58())) {
+          missing.delete(ata.toBase58());
+          create.push(createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, owner, mints[j], programs[j]));
+        }
+      }
+    }
+    for (let i = 0; i < create.length; i += 4) await this.send(create.slice(i, i + 4), async () => {}, 200_000);
+  }
+
   private async send(instructions: TransactionInstruction[], onSigned: OnSigned, units = 400_000): Promise<string> {
     const { blockhash, lastValidBlockHeight } = await this.conn.getLatestBlockhash("confirmed");
-    const tx = new VersionedTransaction(
-      new TransactionMessage({ payerKey: this.keeper.publicKey, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units }), ...instructions] }).compileToV0Message(),
-    );
+    const message = new TransactionMessage({ payerKey: this.keeper.publicKey, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units }), ...instructions] }).compileToV0Message(await this.tables());
+    const tx = new VersionedTransaction(message);
+    let size = Infinity;
+    try {
+      size = tx.serialize().length;
+    } catch {
+      // web3.js throws when the message does not fit its buffer
+    }
+    if (size > 1232) throw new Error(`transaction is ${size} bytes (limit 1232); set KEEPER_LOOKUP_TABLE to an address lookup table with the static accounts`);
     tx.sign([this.keeper]);
     const signature = bs58.encode(tx.signatures[0]);
-    await onSigned(signature); // persisted before broadcast
+    // Simulate before recording the signature: a transaction that fails simulation is never broadcast,
+    // and recording it first left the step waiting forever on a signature the cluster never saw.
     const sim = await this.conn.simulateTransaction(tx, { commitment: "confirmed" });
-    if (sim.value.err) throw new Error(`simulation failed: ${JSON.stringify(sim.value.err)} ${(sim.value.logs ?? []).slice(-3).join(" | ")}`);
+    if (sim.value.err) throw new Error(`simulation failed: ${JSON.stringify(sim.value.err)} ${(sim.value.logs ?? []).slice(-25).join(" | ")}`);
+    await onSigned(signature); // persisted before broadcast
     await this.conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 5 });
     const res = await this.conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
     if (res.value.err) throw new Error(`transaction failed: ${JSON.stringify(res.value.err)}`);
     return signature;
   }
 
+  async canBuyHive(): Promise<boolean> {
+    const curve = PublicKey.findProgramAddressSync([Buffer.from("bonding-curve"), this.hiveMint.toBuffer()], PUMP_PROGRAM_ID)[0];
+    const info = await this.conn.getAccountInfo(curve);
+    // BondingCurve.complete is the byte after five u64 reserves/supply fields (offset 8 + 40 = 48).
+    return !!info && info.data[48] === 0;
+  }
+
   async collectFees(onSigned: OnSigned): Promise<string | null> {
-    const res = await this.sdk.buildDistributeCreatorFeesInstructions(this.hiveMint, { payer: this.keeper.publicKey });
+    let res: unknown;
+    try {
+      res = await this.sdk.buildDistributeCreatorFeesInstructions(this.hiveMint, { payer: this.keeper.publicKey });
+    } catch (err) {
+      // No fee-sharing config on $HIVE yet: nothing to sweep. The cycle still runs on what the vault holds
+      // (e.g. the 20% fee share from paired coins) instead of failing every pass.
+      if (err instanceof Error && /sharing config not found/i.test(err.message)) return null;
+      throw err;
+    }
     const ixs = (res as unknown as { instructions: TransactionInstruction[] }).instructions;
     if (!ixs || ixs.length === 0) return null;
     return this.send(ixs, onSigned);
@@ -173,8 +245,9 @@ export class SolanaChainClient implements ChainClient {
     const { buy, minOut, ata, tokenProgram } = await this.curveBuy(this.hiveMint, spend);
     const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxLamports), u64(minOut), vecU8(buy.data)]);
     const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(this.program) /* vault_wsol: None */, meta(buy.programId), ...this.forwardKeys(buy)];
-    const ensure = createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, this.vaultPda, this.hiveMint, tokenProgram);
-    return this.send([ensure, { programId: this.program, keys, data }], onSigned, 600_000);
+    await this.ensureAta(ata, this.hiveMint, tokenProgram);
+    await this.prefundBuyAccounts(buy, [this.hiveMint]);
+    return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }
 
   async buyTarget(cycleId: number, index: number, maxHive: bigint, onSigned: OnSigned): Promise<string | null> {
@@ -188,8 +261,9 @@ export class SolanaChainClient implements ChainClient {
     const solAllowance = cy.slotSolBudget - cy.solSpentTarget[index] < 5_000_000n ? cy.slotSolBudget - cy.solSpentTarget[index] : 5_000_000n;
     const data = Buffer.concat([ix8("buy_target"), Buffer.from([index]), u64(maxHive), u64(solAllowance), u64(minOut), vecU8(buy.data)]);
     const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(buy.programId), ...this.forwardKeys(buy)];
-    const ensure = createAssociatedTokenAccountIdempotentInstruction(this.keeper.publicKey, ata, this.vaultPda, mint, tokenProgram);
-    return this.send([ensure, { programId: this.program, keys, data }], onSigned, 600_000);
+    await this.ensureAta(ata, mint, tokenProgram);
+    await this.prefundBuyAccounts(buy, [mint, this.hiveMint]);
+    return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }
 
   reassignToBurn(cycleId: number, index: number, onSigned: OnSigned): Promise<string> {

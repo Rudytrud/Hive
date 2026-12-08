@@ -123,7 +123,10 @@ class FakeChain implements ChainClient {
       this.vaultState.nextCycleId = id + 1;
     });
   }
+  /** $HIVE has graduated to PumpSwap: every $HIVE buy fails. */
+  hiveUnbuyable = false;
   async buyHive(id: number, leg: number | "main", max: bigint, s: OnSigned) {
+    if (this.hiveUnbuyable) throw new Error("has migrated to PumpSwap");
     return this.tx(`buyHive:${leg}`, s, () => {
       const c = this.cycles.get(id)!;
       if (leg === "main") {
@@ -138,13 +141,16 @@ class FakeChain implements ChainClient {
       this.vaultState.availableLamports -= max;
     });
   }
+  /** Like a real curve buy: spends only part of the earmark, leaving the rest earmarked. */
+  partialTargetBuys = false;
   async buyTarget(id: number, i: number, maxHive: bigint, s: OnSigned) {
     return this.tx(`buyTarget:${i}`, s, () => {
       if (this.unbuyable.has(i)) throw new Error("pool unavailable");
       const c = this.cycles.get(id)!;
       if (maxHive > c.hiveForTarget[i]) throw new Error("OverBudget");
-      c.hiveForTarget[i] -= maxHive;
-      c.childBought[i] += maxHive * 2n;
+      const spent = this.partialTargetBuys ? (maxHive * 95n) / 100n : maxHive;
+      c.hiveForTarget[i] -= spent;
+      c.childBought[i] += spent * 2n;
     });
   }
   async reassignToBurn(id: number, i: number, s: OnSigned) {
@@ -285,6 +291,36 @@ describe("keeper cycle", () => {
     expect(chain.sent).toContain("reassign:1");
   });
 
+  it("burns $HIVE left earmarked after a partial target buy, so the cycle can finalize", async () => {
+    const chain = new FakeChain();
+    chain.partialTargetBuys = true;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("completed");
+    const c = chain.cycles.get(0)!;
+    expect(c.finalized).toBe(true);
+    expect(c.hiveForTarget).toEqual([0n, 0n, 0n]);
+    expect(chain.sent.filter((x) => x.startsWith("reassign:")).length).toBe(3);
+  });
+
+  it("still finalizes when $HIVE cannot be bought, leaving the SOL in the vault", async () => {
+    const chain = new FakeChain();
+    chain.hiveUnbuyable = true;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("completed");
+    const c = chain.cycles.get(0)!;
+    expect(c.finalized).toBe(true);
+    expect(c.solSpentMain).toBe(0n);
+    expect(chain.vaultState.availableLamports).toBe(6_000n);
+  });
+
+  it("does not open a cycle while $HIVE cannot be bought", async () => {
+    const chain = new FakeChain();
+    (chain as unknown as { canBuyHive: () => Promise<boolean> }).canBuyHive = async () => false;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("waiting");
+    expect(chain.sent).not.toContain("commit");
+  });
+
   it("reuses the stored snapshot so a restart commits the same ranking", async () => {
     const chain = new FakeChain();
     const store = new MemStore();
@@ -325,6 +361,23 @@ describe("runStep", () => {
       calls++;
       await onSigned("second");
       return "second";
+    });
+    expect(calls).toBe(1);
+    expect((await store.getExecution(1, "x"))!.status).toBe("confirmed");
+  });
+});
+
+describe("runStep expiry", () => {
+  it("treats a signature the cluster never saw as failed once its blockhash must have expired", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.sigs.set("fresh", "confirmed");
+    await store.putExecution({ cycleId: 1, step: "x", status: "sent", signature: "never-broadcast", attempts: 1, error: null });
+    let calls = 0;
+    await runStep(deps(chain, store, { backoffMs: () => 60_000 }), 1, "x", async (onSigned) => {
+      calls++;
+      await onSigned("fresh");
+      return "fresh";
     });
     expect(calls).toBe(1);
     expect((await store.getExecution(1, "x"))!.status).toBe("confirmed");

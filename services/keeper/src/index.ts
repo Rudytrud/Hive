@@ -44,6 +44,8 @@ export interface ChainClient {
    * Returns the signature, or null when there was nothing to do.
    */
   collectFees(onSigned: OnSigned): Promise<string | null>;
+  /** False when $HIVE cannot be bought by the keeper (e.g. graduated to PumpSwap). Optional: assumed true. */
+  canBuyHive?(): Promise<boolean>;
   commitTargets(snapshotHash: string, targets: string[], onSigned: OnSigned): Promise<string>;
   buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null>;
   buyTarget(cycleId: number, index: number, maxHive: bigint, onSigned: OnSigned): Promise<string | null>;
@@ -79,6 +81,11 @@ export interface KeeperConfig {
   ranking: RankingConfig;
   maxAttempts: number;
   backoffMs: (attempt: number) => number;
+  /**
+   * How long a recorded signature may stay unknown to the cluster before it is treated as dropped.
+   * A blockhash is valid for 150 blocks (about 60-90 s), so after this long it can never land. Default 180 s.
+   */
+  unknownExpiryMs?: number;
 }
 
 export interface Deps {
@@ -113,6 +120,7 @@ export async function runStep(
   send: (onSigned: OnSigned) => Promise<string | null>,
 ): Promise<void> {
   const { store, chain, config, log, sleep } = deps;
+  let unknownWaitedMs = 0;
   for (;;) {
     const prev = await store.getExecution(cycleId, step);
     if (prev?.status === "confirmed") return;
@@ -126,8 +134,18 @@ export async function runStep(
         return;
       }
       if (st === "unknown") {
+        if (unknownWaitedMs >= (config.unknownExpiryMs ?? 180_000)) {
+          // Never seen by the cluster long after its blockhash expired (e.g. dropped, or never broadcast):
+          // it can no longer land, so it is safe to treat as failed and build a fresh transaction.
+          await store.putExecution({ ...prev, status: "failed", error: "signature never landed; blockhash expired" });
+          log("step.expired", { cycleId, step, signature: prev.signature });
+          unknownWaitedMs = 0;
+          continue;
+        }
         // Still in flight or the RPC cannot say. Wait; never resend on a guess.
-        await sleep(config.backoffMs(attempts || 1));
+        const ms = config.backoffMs(attempts || 1);
+        await sleep(ms);
+        unknownWaitedMs += ms;
         continue;
       }
       await store.putExecution({ ...prev, status: "failed", error: "transaction failed on chain" });
@@ -205,6 +223,11 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
       return { kind: "waiting", reason: "Minimum time between cycles has not passed." };
     }
 
+    if (chain.canBuyHive && !(await chain.canBuyHive())) {
+      // Opening a cycle would only cost fees and rent: nothing could be bought.
+      return { kind: "waiting", reason: "$HIVE cannot be bought by the keeper (graduated to PumpSwap; that route is not implemented)." };
+    }
+
     cycleId = vault.nextCycleId;
     await store.setCycleState(cycleId, "ranking");
     let saved = await store.getSnapshot(cycleId);
@@ -232,12 +255,22 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     const expected = allocate(cy.mainSolBudget + cy.slotSolBudget * 3n, cy.targets.length, config.allocation);
     if (expected.hive < cy.mainSolBudget) log("allocation.mismatch", { cycleId: id });
 
+    // A $HIVE buy that keeps failing (e.g. $HIVE graduated to PumpSwap, which the keeper cannot trade yet)
+    // must not wedge the cycle: its SOL simply stays in the vault, and burns and finalize still run.
+    const buyHiveLeg = async (step: string, run: (s: OnSigned) => Promise<string | null>) => {
+      try {
+        await runStep(deps, id, step, run);
+      } catch (err) {
+        if (deps.fatal?.(err)) throw err;
+        log("hive.unbuyable", { cycleId: id, step, error: err instanceof Error ? err.message : String(err) });
+      }
+    };
     const mainLeft = cy.mainSolBudget - cy.solSpentMain;
-    if (mainLeft > 0n) await runStep(deps, id, "buy_hive_main", (s) => chain.buyHive(id, "main", mainLeft, s));
+    if (mainLeft > 0n) await buyHiveLeg("buy_hive_main", (s) => chain.buyHive(id, "main", mainLeft, s));
 
     for (let i = 0; i < cy.targets.length; i++) {
       const left = cy.slotSolBudget - cy.solSpentTarget[i];
-      if (left > 0n) await runStep(deps, id, `buy_hive_leg_${i}`, (s) => chain.buyHive(id, i, left, s));
+      if (left > 0n) await buyHiveLeg(`buy_hive_leg_${i}`, (s) => chain.buyHive(id, i, left, s));
     }
     cy = await requireCycle(chain, id);
     for (let i = 0; i < cy.targets.length; i++) {
@@ -253,11 +286,26 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
       }
     }
 
+    // A buy_target spends a little under its earmark (slippage headroom), so some $HIVE can be left
+    // earmarked. finalize_cycle requires every earmark to be zero: burn the leftovers with the main burn.
+    cy = await requireCycle(chain, id);
+    for (let i = 0; i < cy.targets.length; i++) {
+      if (cy.hiveForTarget[i] > 0n) await runStep(deps, id, `reassign_leftover_${i}`, (s) => chain.reassignToBurn(id, i, s));
+    }
+
     await store.setCycleState(id, "burning");
     cy = await requireCycle(chain, id);
-    if (cy.hiveToBurn > 0n) await runStep(deps, id, "burn_hive", (s) => chain.burnHive(id, s));
+    // Burns are re-checked against the chain: a step already confirmed in an earlier pass must not hide
+    // tokens that became burnable later (e.g. a leftover reassigned after a restart).
+    for (let round = 1; cy.hiveToBurn > 0n && round <= 3; round++) {
+      await runStep(deps, id, round === 1 ? "burn_hive" : `burn_hive_${round}`, (s) => chain.burnHive(id, s));
+      cy = await requireCycle(chain, id);
+    }
     for (let i = 0; i < cy.targets.length; i++) {
-      if (cy.childBought[i] > cy.childBurned[i]) await runStep(deps, id, `burn_target_${i}`, (s) => chain.burnTarget(id, i, s));
+      for (let round = 1; cy.childBought[i] > cy.childBurned[i] && round <= 3; round++) {
+        await runStep(deps, id, round === 1 ? `burn_target_${i}` : `burn_target_${i}_${round}`, (s) => chain.burnTarget(id, i, s));
+        cy = await requireCycle(chain, id);
+      }
     }
 
     await store.setCycleState(id, "finalizing");

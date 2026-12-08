@@ -91,7 +91,11 @@ async function main() {
       global, mint: mint.publicKey, name: "Hive Devnet Test", symbol: "HIVET", uri: "https://hive-launchpad.vercel.app/devnet-test.json",
       creator: wallet.publicKey, user: wallet.publicKey, amount, quoteAmount, mayhemMode: false, slippage: 5,
     });
-    const sig = await send(conn, wallet, ixs, [mint]);
+    // create + ATA + buy reference ~33 accounts, over the 1232-byte transaction limit: send create first, then the buy.
+    const createIx = ixs.findIndex((i) => i.programId.equals(PUMP_PROGRAM_ID));
+    const sigCreate = await send(conn, wallet, [ixs[createIx]], [mint]);
+    console.log(`  create ${tx(sigCreate)}`);
+    const sig = await send(conn, wallet, ixs.filter((_, n) => n !== createIx));
     state.hiveMint = mint.publicKey.toBase58();
     save(state);
     console.log(`created ${addr(mint.publicKey)}\n  ${tx(sig)}`);

@@ -43,14 +43,15 @@ class DrizzleStore implements Store {
 }
 
 /** Builds the ranking input from indexed trades. Everything in it can be recomputed from the chain. */
-async function buildSnapshot(db: Database, hiveMint: string, takenAtSlot: number): Promise<Snapshot> {
+async function buildSnapshot(db: Database, hiveMint: string, takenAtSlot: number, excluded: string[]): Promise<Snapshot> {
   const windowStartSlot = Math.max(0, takenAtSlot - WINDOW_SLOTS);
   const res = (await db.execute(sql`
     select t.mint, t.quote_mint, t.depth, t.mayhem, t.creator, t.created_slot,
       coalesce((select max(slot) from hive.trades x where x.mint = t.mint), 0) as last_slot,
       coalesce((select json_agg(json_build_object('wallet', f.wallet, 'bought', f.bought::text, 'sold', f.sold::text)) from (
         select wallet, sum(case when is_buy then quote_amount else 0 end) as bought, sum(case when is_buy then 0 else quote_amount end) as sold
-        from hive.trades tr where tr.mint = t.mint and tr.slot > ${windowStartSlot} and tr.slot <= ${takenAtSlot} group by wallet) f), '[]'::json) as flows
+        from hive.trades tr where tr.mint = t.mint and tr.slot > ${windowStartSlot} and tr.slot <= ${takenAtSlot}
+          and tr.wallet not in (${sql.join(excluded.map((w) => sql`${w}`), sql`, `)}) group by wallet) f), '[]'::json) as flows
     from hive.tokens t where t.quote_mint = ${hiveMint} and t.pairing_verified_at is not null`)) as unknown as Array<Record<string, unknown>>;
   return {
     version: 1,
@@ -86,14 +87,24 @@ async function main() {
   const keeper = SolanaChainClient.loadKeypair(env.KEEPER_KEYPAIR_PATH);
   log.info({ keeper: keeper.publicKey.toBase58(), dryRun: env.KEEPER_DRY_RUN }, "keeper starting");
   let rpcIndex = 0;
+  const ranking: RankingConfig = {
+    ...DEFAULT_RANKING_CONFIG,
+    ...(env.RANKING_MIN_REAL_BUYERS !== undefined ? { minRealBuyers: env.RANKING_MIN_REAL_BUYERS } : {}),
+    ...(env.RANKING_MIN_AGE_SLOTS !== undefined ? { minAgeSlots: env.RANKING_MIN_AGE_SLOTS } : {}),
+  };
+  if (ranking.minRealBuyers !== DEFAULT_RANKING_CONFIG.minRealBuyers || ranking.minAgeSlots !== DEFAULT_RANKING_CONFIG.minAgeSlots) {
+    log.warn({ minRealBuyers: ranking.minRealBuyers, minAgeSlots: ranking.minAgeSlots }, "ranking thresholds overridden (devnet testing only)");
+  }
 
   for (;;) {
-    const chain = new SolanaChainClient(urls[rpcIndex % urls.length], new PublicKey(env.NEXT_PUBLIC_HIVE_PROGRAM_ID!), new PublicKey(env.NEXT_PUBLIC_HIVE_MINT!), keeper, Math.ceil(env.MAX_SLIPPAGE_BPS / 100));
+    const chain = new SolanaChainClient(urls[rpcIndex % urls.length], new PublicKey(env.NEXT_PUBLIC_HIVE_PROGRAM_ID!), new PublicKey(env.NEXT_PUBLIC_HIVE_MINT!), keeper, Math.ceil(env.MAX_SLIPPAGE_BPS / 100), env.KEEPER_LOOKUP_TABLE ? new PublicKey(env.KEEPER_LOOKUP_TABLE) : undefined);
     const deps: Deps = {
       chain,
       store: new DrizzleStore(db),
-      config: { dryRun: env.KEEPER_DRY_RUN, minVaultLamports: env.CYCLE_MIN_VAULT_LAMPORTS, minIntervalSeconds: env.CYCLE_MIN_INTERVAL_SECONDS, maxSpendLamports: env.CYCLE_MAX_SPEND_LAMPORTS, allocation: DEFAULT_ALLOCATION, ranking: DEFAULT_RANKING_CONFIG, maxAttempts: 5, backoffMs: expBackoff() },
-      buildSnapshot: (slot) => buildSnapshot(db, env.NEXT_PUBLIC_HIVE_MINT!, slot),
+      config: { dryRun: env.KEEPER_DRY_RUN, minVaultLamports: env.CYCLE_MIN_VAULT_LAMPORTS, minIntervalSeconds: env.CYCLE_MIN_INTERVAL_SECONDS, maxSpendLamports: env.CYCLE_MAX_SPEND_LAMPORTS, allocation: DEFAULT_ALLOCATION, ranking, maxAttempts: 5, backoffMs: expBackoff() },
+      // The vault's own buybacks and the keeper are not "real buyers": counting them would let a target's
+      // buyback raise its own rank next cycle.
+      buildSnapshot: (slot) => buildSnapshot(db, env.NEXT_PUBLIC_HIVE_MINT!, slot, [chain.vaultPda.toBase58(), keeper.publicKey.toBase58()]),
       log: (event, data) => log.info({ event, ...data }),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     };
