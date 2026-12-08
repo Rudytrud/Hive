@@ -479,6 +479,7 @@ impl Env {
             curve: curve_address(self.hive),
             trade_program: trade,
             system_program: system_program::ID,
+            token_program: spl_token::ID,
         };
         let keeper = self.keeper.insecure_clone();
         self.send(
@@ -506,7 +507,12 @@ impl Env {
         trade: Pubkey,
     ) -> std::result::Result<(), String> {
         let fwd = self.forwarded(self.hive, NATIVE, trade, [sol_in, hive_out, 0, 0]);
-        self.send_buy_hive(id, leg, max_sol, hive_out, trade, buy_data(disc), fwd)
+        let mut data = buy_data(disc);
+        if disc == SWAP_BUY {
+            // buy_exact_quote_in_v2 arg 0: the exact quote the vault wraps and spends.
+            data[8..16].copy_from_slice(&sol_in.to_le_bytes());
+        }
+        self.send_buy_hive(id, leg, max_sol, hive_out, trade, data, fwd)
     }
 
     fn buy_target(
@@ -552,6 +558,7 @@ impl Env {
             vault_wsol: self.vault_wsol,
             curve: curve_address(child),
             trade_program: trade,
+            token_program: spl_token::ID,
         };
         let fwd = self.forwarded(child, self.hive, trade, behavior);
         let keeper = self.keeper.insecure_clone();
@@ -633,6 +640,16 @@ impl Env {
 
 fn code(e: HiveError) -> String {
     format!("Custom({})", 6000 + e as u32)
+}
+
+/// The venue tried to take more wSOL than the vault wrapped: either the token program refuses
+/// (InsufficientFunds, Custom(1) at the top level) or the vault's cap check does. Both roll back.
+fn expect_overspend_rejected(r: std::result::Result<(), String>) {
+    let msg = r.expect_err("expected the overspend to fail");
+    assert!(
+        msg.contains(&code(HiveError::OverBudget)) || msg.contains("Custom(1)"),
+        "expected OverBudget or token InsufficientFunds, got: {msg}"
+    );
 }
 
 fn expect_err(r: std::result::Result<(), String>, e: HiveError) {
@@ -1083,15 +1100,12 @@ fn keeper_byte_offsets_match_the_account_layout() {
     assert_eq!(&d[80..112], kids[1].as_ref());
     assert_eq!(u64_at(&d, 185), slot / 2);
     assert_eq!(u64_at(&d, 217), 777);
-    assert_eq!(cy.hive_ref, [BASE_RESERVE, SOL_RESERVE]);
-    assert_eq!(
-        cy.target_refs,
-        [
-            [BASE_RESERVE, HIVE_RESERVE],
-            [BASE_RESERVE, HIVE_RESERVE],
-            [0, 0]
-        ]
-    );
+    // References start at the committed reserves and advance only by the vault's own fills.
+    assert!(cy.hive_ref[0] <= BASE_RESERVE && cy.hive_ref[1] >= SOL_RESERVE);
+    for r in &cy.target_refs[..2] {
+        assert!(r[0] <= BASE_RESERVE && r[1] >= HIVE_RESERVE);
+    }
+    assert_eq!(cy.target_refs[2], [0, 0]);
 }
 
 fn put_account(svm: &mut LiteSVM, address: Pubkey, owner: Pubkey, data: Vec<u8>, executable: bool) {
@@ -1322,15 +1336,16 @@ fn mixed_routes_buy_hive_and_target_then_finalize() {
     let native = env.svm.get_balance(&env.vault).unwrap();
     env.buy_hive(0, MAIN_LEG, SOL, SOL / 2, 10_000, SWAP_BUY, PUMP_AMM)
         .unwrap();
-    assert_eq!(env.svm.get_balance(&env.vault), Some(native - SOL));
-    assert_eq!(env.token_amount(&env.vault_wsol), SOL / 2);
+    // Only the exact-in quote amount is wrapped (not the whole cap) and all of it is spent.
+    assert_eq!(env.svm.get_balance(&env.vault), Some(native - SOL / 2));
+    assert_eq!(env.token_amount(&env.vault_wsol), 0);
     assert_eq!(env.cycle(0).sol_spent_main, SOL / 2);
     for leg in 0..2 {
         env.buy_hive(0, leg, SOL / 10, SOL / 10, 2_000, SWAP_BUY, PUMP_AMM)
             .unwrap();
     }
 
-    expect_err(
+    expect_overspend_rejected(
         env.buy_target_with(
             0,
             0,
@@ -1341,9 +1356,8 @@ fn mixed_routes_buy_hive_and_target_then_finalize() {
             PUMP,
             [2_000, 100, 1, 0],
         ),
-        HiveError::OverBudget,
     );
-    assert_eq!(env.token_amount(&env.vault_wsol), SOL / 2);
+    assert_eq!(env.token_amount(&env.vault_wsol), 0);
     env.buy_target(0, 0, curve_child, 2_000, 2_000, 100)
         .unwrap();
     env.buy_target_with(
@@ -1623,17 +1637,20 @@ fn swap_cap_counts_existing_wrapped_sol_and_unsynced_deposits() {
     wsol.lamports += SOL;
     env.svm.set_account(env.vault_wsol, wsol).unwrap();
     let fwd = env.forwarded(env.hive, NATIVE, PUMP_AMM, [SOL, 10_000, 1, 0]);
-    expect_err(
-        env.send_buy_hive(0, MAIN_LEG, SOL, 0, PUMP_AMM, buy_data(SWAP_BUY), fwd),
-        HiveError::OverBudget,
-    );
+    expect_overspend_rejected(env.send_buy_hive(0, MAIN_LEG, SOL, 0, PUMP_AMM, buy_data(SWAP_BUY), fwd));
     assert_eq!(env.svm.get_balance(&env.vault), Some(native));
     assert_eq!(env.token_amount(&env.vault_wsol), 0);
     assert_eq!(env.cycle(0).sol_spent_main, 0);
 
+    // The exact-in amount may not exceed the per-call cap.
+    expect_err(
+        env.buy_hive(0, MAIN_LEG, SOL / 4, SOL / 2, 1_000, SWAP_BUY, PUMP_AMM),
+        HiveError::OverBudget,
+    );
     env.buy_hive(0, MAIN_LEG, SOL, SOL / 2, 1_000, SWAP_BUY, PUMP_AMM)
         .unwrap();
-    assert_eq!(env.token_amount(&env.vault_wsol), 3 * SOL / 2);
+    // The pre-existing (synced) SOL stays wrapped; only SOL / 2 was wrapped and spent.
+    assert_eq!(env.token_amount(&env.vault_wsol), SOL);
     assert_eq!(env.cycle(0).sol_spent_main, SOL / 2);
 }
 
@@ -1659,6 +1676,7 @@ fn target_fee_ata_rent_is_charged_to_the_sol_budget() {
         vault_wsol: env.vault_wsol,
         curve: curve_address(child),
         trade_program: PUMP,
+        token_program: spl_token::ID,
     };
     let native = env.svm.get_balance(&env.vault).unwrap();
     let rent = env
@@ -1694,4 +1712,39 @@ fn target_fee_ata_rent_is_charged_to_the_sol_budget() {
     assert_eq!(env.svm.get_balance(&env.vault), Some(native - rent));
     assert_eq!(env.cycle(0).sol_spent_target[0], SOL / 10 + rent);
     assert_eq!(env.cycle(0).hive_for_target[0], 500);
+}
+
+/// Found on the devnet fork: the vault's own main-leg buy moved a thin curve past
+/// max_price_move_bps, so the next leg of the same cycle failed with PriceMoved. The reference now
+/// advances by the vault's own fill, so only movement made by others counts.
+#[test]
+fn own_fills_advance_the_price_reference() {
+    let mut env = Env::new();
+    open_cycle(&mut env, &[]);
+    let curve = curve_address(env.hive);
+    let mut account = env.svm.get_account(&curve).unwrap();
+    account.data[8..16].copy_from_slice(&1_000_000u64.to_le_bytes());
+    account.data[16..24].copy_from_slice(&SOL.to_le_bytes());
+    env.svm.set_account(curve, account).unwrap();
+    let cycle = env.cycle_pda(0);
+    let mut cy = env.svm.get_account(&cycle).unwrap();
+    cy.data[299..307].copy_from_slice(&1_000_000u64.to_le_bytes());
+    cy.data[307..315].copy_from_slice(&SOL.to_le_bytes());
+    env.svm.set_account(cycle, cy).unwrap();
+
+    // Own buy moves spot price +125% (far beyond the 50% move limit).
+    env.buy_hive(0, MAIN_LEG, SOL, SOL / 2, 333_334, PUMP_BUY, PUMP).unwrap();
+    assert_eq!(env.cycle(0).hive_ref, [1_000_000 - 333_334, SOL + SOL / 2]);
+    // The next buy in the same cycle is still allowed: nobody else moved the price.
+    env.buy_hive(0, MAIN_LEG, SOL, SOL / 100, 4_400, PUMP_BUY, PUMP).unwrap();
+
+    // An outside trade that moves the price beyond the limit is still rejected.
+    let mut account = env.svm.get_account(&curve).unwrap();
+    let quote = u64::from_le_bytes(account.data[16..24].try_into().unwrap());
+    account.data[16..24].copy_from_slice(&(quote * 2).to_le_bytes());
+    env.svm.set_account(curve, account).unwrap();
+    expect_err(
+        env.buy_hive(0, MAIN_LEG, SOL, SOL / 100, 1, PUMP_BUY, PUMP),
+        HiveError::PriceMoved,
+    );
 }

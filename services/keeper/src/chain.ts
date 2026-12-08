@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { OnlinePumpAmmSdk, buyQuoteInput, canonicalPumpPoolPda as ammCanonicalPool } from "@pump-fun/pump-sdk/swap";
+import { OnlinePumpAmmSdk, PUMP_AMM_SDK, buyQuoteInput, canonicalPumpPoolPda as ammCanonicalPool } from "@pump-fun/pump-sdk/swap";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type AccountMeta, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
@@ -291,7 +291,7 @@ export class SolanaChainClient implements ChainClient {
       });
       const out = BigInt(base.toString());
       const minOut = (out * BigInt(100 - this.slippagePct)) / 100n;
-      const ixs = await this.amm.buyExactQuoteInV2Instructions(state, spend, new BN(minOut.toString()));
+      const ixs = await PUMP_AMM_SDK.buyExactQuoteInV2Instructions(state, spend, new BN(minOut.toString()));
       const buy = ixs.filter((i) => i.programId.equals(PUMP_AMM_PROGRAM_ID)).at(-1);
       if (!buy) throw new Error("SDK returned no PumpSwap buy instruction");
       return { buy, minOut, ata, tokenProgram, curve: m.curve };
@@ -321,12 +321,12 @@ export class SolanaChainClient implements ChainClient {
     // Spend a little under the cap so price movement inside the slippage band still fits the on-chain budget.
     const spend = (maxLamports * 100n) / BigInt(100 + this.slippagePct);
     const { buy, minOut, ata, tokenProgram, curve } = await this.venueBuy(this.hiveMint, NATIVE_MINT, spend);
-    // PumpSwap: the program wraps exactly max_sol into wSOL before the CPI, so pass the spend as max.
-    const maxSol = buy.programId.equals(PUMP_AMM_PROGRAM_ID) ? spend : maxLamports;
-    const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxSol), u64(minOut), vecU8(buy.data)]);
+    // PumpSwap: the program wraps exactly the exact-in quote amount; rent the venue bills (volume
+    // accumulator, fee ATAs) comes from native SOL and still counts against max_sol on-chain.
+    const data = Buffer.concat([ix8("buy_hive"), Buffer.from([leg === "main" ? 255 : leg]), u64(maxLamports), u64(minOut), vecU8(buy.data)]);
     await this.ensureAta(ata, this.hiveMint, tokenProgram);
     const wsol = await this.ensureWsol();
-    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(SystemProgram.programId), ...this.forwardKeys(buy)];
+    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(SystemProgram.programId), meta(TOKEN_PROGRAM_ID), ...this.forwardKeys(buy)];
     await this.prefundBuyAccounts(buy, [this.hiveMint, NATIVE_MINT]);
     return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }
@@ -343,7 +343,7 @@ export class SolanaChainClient implements ChainClient {
     const data = Buffer.concat([ix8("buy_target"), Buffer.from([index]), u64(maxHive), u64(solAllowance), u64(minOut), vecU8(buy.data)]);
     await this.ensureAta(ata, mint, tokenProgram);
     const wsol = await this.ensureWsol();
-    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), ...this.forwardKeys(buy)];
+    const keys = [meta(this.keeper.publicKey, false, true), meta(this.config), meta(this.cyclePda(cycleId), true), meta(this.vaultPda, true), meta(hive.ata, true), meta(ata, true), meta(wsol, true), meta(curve), meta(buy.programId), meta(TOKEN_PROGRAM_ID), ...this.forwardKeys(buy)];
     await this.prefundBuyAccounts(buy, [mint, this.hiveMint]);
     return this.send([{ programId: this.program, keys, data }], onSigned, 600_000);
   }

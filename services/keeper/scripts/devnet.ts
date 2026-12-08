@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { OnlinePumpAmmSdk, PUMP_AMM_SDK, canonicalPumpPoolPda } from "@pump-fun/pump-sdk/swap";
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
+import { AddressLookupTableProgram, ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { SolanaChainClient } from "../src/chain";
 
@@ -30,7 +30,7 @@ const SOL = 1_000_000_000n;
 const here = dirname(fileURLToPath(import.meta.url));
 const statePath = join(here, "../../../scripts/devnet/.state.json");
 
-type State = { programId?: string; hiveMint?: string; childMint?: string; initialized?: boolean; cycles?: number[]; swapCycles?: number[] };
+type State = { programId?: string; hiveMint?: string; childMint?: string; initialized?: boolean; cycles?: number[]; swapCycles?: number[]; lookupTable?: string };
 const load = (): State => (existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {});
 const save = (s: State) => writeFileSync(statePath, JSON.stringify(s, null, 2));
 const tx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
@@ -125,7 +125,27 @@ async function main() {
   } else console.log(`exists ${addr(state.childMint)}`);
   const childMint = new PublicKey(state.childMint);
 
-  const chain = new SolanaChainClient(env("HIVE_DEVNET_RPC"), program, hiveMint, wallet, 5);
+  step("2c. Address lookup table for the keeper (buy transactions forward 17-27 venue accounts)");
+  if (!state.lookupTable) {
+    const vault = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], program)[0];
+    const config = PublicKey.findProgramAddressSync([Buffer.from("config")], program)[0];
+    const { getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = await import("@solana/spl-token");
+    const { GLOBAL_PDA, PUMP_FEE_CONFIG_PDA, PUMP_FEE_PROGRAM_ID, PUMP_EVENT_AUTHORITY_PDA, PUMP_AMM_EVENT_AUTHORITY_PDA, GLOBAL_VOLUME_ACCUMULATOR_PDA } = await import("@pump-fun/pump-sdk");
+    const { GLOBAL_CONFIG_PDA, PUMP_AMM_FEE_CONFIG_PDA } = await import("@pump-fun/pump-sdk/swap");
+    const keys = [program, config, vault, getAssociatedTokenAddressSync(NATIVE_MINT, vault, true, TOKEN_PROGRAM_ID), NATIVE_MINT, hiveMint,
+      SystemProgram.programId, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_AMM_PROGRAM_ID,
+      GLOBAL_PDA, PUMP_FEE_CONFIG_PDA, PUMP_FEE_PROGRAM_ID, PUMP_EVENT_AUTHORITY_PDA, PUMP_AMM_EVENT_AUTHORITY_PDA, GLOBAL_VOLUME_ACCUMULATOR_PDA,
+      GLOBAL_CONFIG_PDA, PUMP_AMM_FEE_CONFIG_PDA];
+    const [create, table] = AddressLookupTableProgram.createLookupTable({ authority: wallet.publicKey, payer: wallet.publicKey, recentSlot: (await conn.getSlot("finalized")) - 1 });
+    const extend = AddressLookupTableProgram.extendLookupTable({ lookupTable: table, authority: wallet.publicKey, payer: wallet.publicKey, addresses: keys });
+    const sig = await send(conn, wallet, [create, extend]);
+    state.lookupTable = table.toBase58();
+    save(state);
+    console.log(`created ${addr(table)} with ${keys.length} static accounts\n  ${tx(sig)}`);
+    await new Promise((r) => setTimeout(r, 2000)); // a table is usable one slot after its last extend
+  } else console.log(`exists ${addr(state.lookupTable)}`);
+
+  const chain = new SolanaChainClient(env("HIVE_DEVNET_RPC"), program, hiveMint, wallet, 5, new PublicKey(state.lookupTable));
   step("3. Initialize the vault");
   if (!(await conn.getAccountInfo(chain.config))) {
     // Program IDs and buy discriminators are pinned in the program; only the policy is passed.

@@ -300,7 +300,12 @@ pub mod hive_vault {
         ctx.accounts.vault_wsol.reload()?;
         let sol_before = total_sol(&ctx.accounts.vault, &ctx.accounts.vault_wsol);
         if route == Route::Swap {
-            wrap_for_buy(&ctx.accounts, max_sol)?;
+            // Wrap exactly the venue's exact-in quote amount (buy_exact_quote_in_v2 arg 0), not the
+            // whole cap: PumpSwap may also bill the buyer native rent (e.g. its volume accumulator),
+            // which must stay payable from native SOL. Both count toward `spent` below.
+            let quote_in = u64::from_le_bytes(data[8..16].try_into().unwrap());
+            require!(quote_in <= max_sol, HiveError::OverBudget);
+            wrap_for_buy(&ctx.accounts, quote_in)?;
         }
         let hive_before = ctx.accounts.vault_hive.amount;
         forward(
@@ -332,6 +337,7 @@ pub mod hive_vault {
         )?;
 
         let cy = &mut ctx.accounts.cycle;
+        cy.hive_ref = advance_ref(cy.hive_ref, spent, received)?;
         if leg == MAIN_LEG {
             cy.sol_spent_main = cy
                 .sol_spent_main
@@ -445,6 +451,7 @@ pub mod hive_vault {
         )?;
 
         let cy = &mut ctx.accounts.cycle;
+        cy.target_refs[i] = advance_ref(cy.target_refs[i], hive_spent, received)?;
         cy.hive_for_target[i] = cy.hive_for_target[i]
             .checked_sub(hive_spent)
             .ok_or(HiveError::Overflow)?;
@@ -940,6 +947,17 @@ fn check_price(live: Reserves, reference: Reserves, max_move: u16) -> Result<()>
     Ok(())
 }
 
+/// Moves a cycle's reference reserves by the vault's own fill, so the price-move guard measures only
+/// movement made by others since commit (each own fill is already bounded by check_fill). Spent
+/// includes venue fees, so the reference quote side is slightly overstated: conservative toward
+/// accepting the vault's next buy by at most the fee rate.
+fn advance_ref([base, quote]: Reserves, spent: u64, received: u64) -> Result<Reserves> {
+    let base = base.checked_sub(received).ok_or(HiveError::BadTradeAccounts)?;
+    let quote = quote.checked_add(spent).ok_or(HiveError::Overflow)?;
+    require!(base > 0, HiveError::BadTradeAccounts);
+    Ok([base, quote])
+}
+
 fn check_fill(
     [base, quote]: Reserves,
     spent: u64,
@@ -1287,6 +1305,9 @@ pub struct BuyHive<'info> {
     #[account(constraint = trade_program.executable @ HiveError::BadTradeRoute)]
     pub trade_program: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
+    /// SPL Token: sync_native on the vault's wSOL account. Must be in the transaction even when the
+    /// venue only uses Token-2022 (found on the devnet fork: MissingAccount).
+    pub token_program: Program<'info, anchor_spl::token::Token>,
 }
 
 #[derive(Accounts)]
@@ -1330,6 +1351,8 @@ pub struct BuyTarget<'info> {
     /// CHECK: pinned program and route checked before forwarding.
     #[account(constraint = trade_program.executable @ HiveError::BadTradeRoute)]
     pub trade_program: UncheckedAccount<'info>,
+    /// SPL Token: sync_native on the vault's wSOL account.
+    pub token_program: Program<'info, anchor_spl::token::Token>,
 }
 
 #[derive(Accounts)]
