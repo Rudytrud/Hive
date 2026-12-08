@@ -17,6 +17,9 @@ use anchor_spl::token_interface::{self, Burn, CloseAccount, Mint, SyncNative, To
 
 declare_id!("Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS"); // placeholder, replaced at deploy
 
+// Accounts are boxed (heap) throughout: unboxed, BuyHive and BuyTarget overflowed the 4 KB
+// SBF stack frame and crashed with an access violation (found by tests/vault.rs).
+
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const VAULT_SEED: &[u8] = b"sol_vault";
 pub const PENDING_SEED: &[u8] = b"pending_config";
@@ -431,7 +434,7 @@ fn check_trade_program(cfg: &Config, program: &Pubkey, data: &[u8]) -> Result<()
     Ok(())
 }
 
-fn total_sol<'info>(vault: &SystemAccount<'info>, wsol: &Option<InterfaceAccount<'info, TokenAccount>>) -> u64 {
+fn total_sol<'info>(vault: &SystemAccount<'info>, wsol: &Option<Box<InterfaceAccount<'info, TokenAccount>>>) -> u64 {
     vault.lamports().saturating_add(wsol.as_ref().map(|w| w.amount).unwrap_or(0))
 }
 
@@ -567,10 +570,10 @@ pub struct Initialize<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(init, payer = admin, space = 8 + Config::INIT_SPACE, seeds = [CONFIG_SEED], bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump)]
     pub vault: SystemAccount<'info>,
-    pub hive_mint: InterfaceAccount<'info, Mint>,
+    pub hive_mint: Box<InterfaceAccount<'info, Mint>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -578,14 +581,14 @@ pub struct Initialize<'info> {
 pub struct AdminOnly<'info> {
     pub admin: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ HiveError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
 }
 
 #[derive(Accounts)]
 pub struct AcceptAdmin<'info> {
     pub new_admin: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
 }
 
 #[derive(Accounts)]
@@ -593,9 +596,9 @@ pub struct ProposeConfig<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ HiveError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(init, payer = admin, space = 8 + PendingConfig::INIT_SPACE, seeds = [PENDING_SEED], bump)]
-    pub pending: Account<'info, PendingConfig>,
+    pub pending: Box<Account<'info, PendingConfig>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -604,16 +607,16 @@ pub struct ApplyConfig<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ HiveError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, close = admin, seeds = [PENDING_SEED], bump = pending.bump)]
-    pub pending: Account<'info, PendingConfig>,
+    pub pending: Box<Account<'info, PendingConfig>>,
 }
 
 #[derive(Accounts)]
 pub struct SetPaused<'info> {
     pub authority: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
 }
 
 #[derive(Accounts)]
@@ -621,7 +624,7 @@ pub struct CommitTargets<'info> {
     #[account(mut, address = config.params.keeper @ HiveError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(
@@ -629,7 +632,7 @@ pub struct CommitTargets<'info> {
         token::authority = vault,
         constraint = is_vault_ata(&vault_hive.key(), &vault.key(), &config.hive_mint, vault_hive.to_account_info().owner) @ HiveError::BadVaultAccount
     )]
-    pub vault_hive: InterfaceAccount<'info, TokenAccount>,
+    pub vault_hive: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         init,
         payer = keeper,
@@ -637,7 +640,7 @@ pub struct CommitTargets<'info> {
         seeds = [CYCLE_SEED, &config.cycle_count.to_le_bytes()],
         bump
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -646,7 +649,7 @@ pub struct WrapSol<'info> {
     #[account(address = config.params.keeper @ HiveError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(
@@ -654,7 +657,7 @@ pub struct WrapSol<'info> {
         token::mint = anchor_spl::token::spl_token::native_mint::ID,
         token::authority = vault
     )]
-    pub vault_wsol: InterfaceAccount<'info, TokenAccount>,
+    pub vault_wsol: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
@@ -664,14 +667,14 @@ pub struct BuyHive<'info> {
     #[account(address = config.params.keeper @ HiveError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
     #[account(mut, seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(
@@ -680,13 +683,13 @@ pub struct BuyHive<'info> {
         token::authority = vault,
         constraint = is_vault_ata(&vault_hive.key(), &vault.key(), &config.hive_mint, vault_hive.to_account_info().owner) @ HiveError::BadVaultAccount
     )]
-    pub vault_hive: InterfaceAccount<'info, TokenAccount>,
+    pub vault_hive: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         token::mint = anchor_spl::token::spl_token::native_mint::ID,
         token::authority = vault
     )]
-    pub vault_wsol: Option<InterfaceAccount<'info, TokenAccount>>,
+    pub vault_wsol: Option<Box<InterfaceAccount<'info, TokenAccount>>>,
     /// CHECK: must equal one of the two trade programs stored in config; checked in the handler.
     pub trade_program: UncheckedAccount<'info>,
 }
@@ -696,14 +699,14 @@ pub struct BuyTarget<'info> {
     #[account(address = config.params.keeper @ HiveError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
     #[account(mut, seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(
@@ -712,13 +715,13 @@ pub struct BuyTarget<'info> {
         token::authority = vault,
         constraint = is_vault_ata(&vault_hive.key(), &vault.key(), &config.hive_mint, vault_hive.to_account_info().owner) @ HiveError::BadVaultAccount
     )]
-    pub vault_hive: InterfaceAccount<'info, TokenAccount>,
+    pub vault_hive: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         token::authority = vault,
         constraint = is_vault_ata(&vault_child.key(), &vault.key(), &vault_child.mint, vault_child.to_account_info().owner) @ HiveError::BadVaultAccount
     )]
-    pub vault_child: InterfaceAccount<'info, TokenAccount>,
+    pub vault_child: Box<InterfaceAccount<'info, TokenAccount>>,
     /// CHECK: must equal one of the two trade programs stored in config; checked in the handler.
     pub trade_program: UncheckedAccount<'info>,
 }
@@ -727,67 +730,67 @@ pub struct BuyTarget<'info> {
 pub struct Reassign<'info> {
     pub caller: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
 }
 
 #[derive(Accounts)]
 pub struct BurnHive<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
     #[account(seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(mut, address = config.hive_mint)]
-    pub hive_mint: InterfaceAccount<'info, Mint>,
+    pub hive_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, token::mint = hive_mint, token::authority = vault)]
-    pub vault_hive: InterfaceAccount<'info, TokenAccount>,
+    pub vault_hive: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]
 pub struct BurnTarget<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
     #[account(seeds = [VAULT_SEED], bump = config.vault_bump)]
     pub vault: SystemAccount<'info>,
     #[account(mut)]
-    pub child_mint: InterfaceAccount<'info, Mint>,
+    pub child_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut, token::mint = child_mint, token::authority = vault)]
-    pub vault_child: InterfaceAccount<'info, TokenAccount>,
+    pub vault_child: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Interface<'info, TokenInterface>,
 }
 
 #[derive(Accounts)]
 pub struct Finalize<'info> {
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(
         mut,
         seeds = [CYCLE_SEED, &cycle.id.to_le_bytes()],
         bump = cycle.bump,
         constraint = !cycle.finalized @ HiveError::CycleClosed
     )]
-    pub cycle: Account<'info, Cycle>,
+    pub cycle: Box<Account<'info, Cycle>>,
 }
 
 // ---- events and errors ----------------------------------------------------

@@ -3,6 +3,7 @@ name = "hive-vault"
 version = "0.1.0"
 description = "Program-controlled treasury for the Hive buyback-and-burn flywheel"
 edition = "2021"
+rust-version = "1.84"
 
 [lib]
 crate-type = ["cdylib", "lib"]
@@ -14,7 +15,17 @@ cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+custom-heap = []
+custom-panic = []
+anchor-debug = []
 
 [dependencies]
 anchor-lang = "0.31.1"
 anchor-spl = "0.31.1"
+
+[dev-dependencies]
+litesvm = "0.6.1"
+solana-keypair = "2.2"
+solana-signer = "2.2"
+solana-transaction = "2.2"
+solana-account = "2.2"

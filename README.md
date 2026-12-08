@@ -33,7 +33,8 @@ so the site deploys as one Vercel project.
 ```bash
 pnpm install
 pnpm test          # 30 tests
-cargo test -p hive-vault
+anchor build --no-idl   # then: cargo-build-sbf --manifest-path tests/programs/mock-pump/Cargo.toml
+cargo test -p hive-vault # 7 on-chain tests in LiteSVM + 4 unit tests
 pnpm dev           # site at http://localhost:3000, prelaunch mode by default
 ```
 
@@ -47,7 +48,7 @@ pnpm dev           # site at http://localhost:3000, prelaunch mode by default
 ## Going live (in order)
 
 1. Launch $HIVE on Pump.fun (SOL-paired, not mayhem). Set its creator fee sharing to the vault once the program exists.
-2. Install Solana + Anchor 0.31.1. `anchor keys list`, put the program ID in `lib.rs` and `Anchor.toml`, `anchor build`, test on devnet/localnet, get a review, deploy with a multisig as upgrade authority.
+2. Devnet: `HIVE_DEVNET_RPC=... bash scripts/devnet/deploy.sh` on a Linux server (installs tools, deploys, runs one full cycle against devnet Pump). Then get a review, and deploy to mainnet with a multisig as upgrade authority.
 3. Call `initialize` with the keeper, guardian, caps and the allowed buy discriminators.
 4. Create the database: run `packages/database/migrations/*.sql` on Postgres.
 5. Set the variables from `.env.example` in Vercel (site) and on the VPS (`/etc/hive/.env`, keeper key at `/etc/hive/keeper.json`, chmod 600).

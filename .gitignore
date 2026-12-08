@@ -6,3 +6,5 @@ target
 .env.local
 *.keypair.json
 .vercel
+scripts/devnet/.state.json
+scripts/devnet/last-run.log

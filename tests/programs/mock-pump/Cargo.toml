@@ -1,0 +1,16 @@
+# Test-only stand-in for the Pump program. Loaded at Pump's address inside LiteSVM so the
+# vault's guarded buy CPI can be exercised offline. Never deployed anywhere.
+[package]
+name = "mock-pump"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.84"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+solana-program = "=2.2.1"
+
+[workspace]

@@ -47,13 +47,22 @@ Nothing in this table is presented anywhere as Pearpad's original mechanics.
 
 ## 4. Unverified in this build (must be tested before mainnet)
 
-The build environment had no Solana RPC access, no Solana CLI and no Anchor CLI. Therefore:
+Update (Dec 2026): the vault is now built for SBF (Anchor 0.31.1, Agave 2.2.14) and tested end to end in LiteSVM
+(`programs/hive-vault/tests/vault.rs`, 7 tests): full cycle, budget caps, trade-program and instruction allowlist,
+pairing checks, pause, timelock, permissionless burns, and the keeper's byte offsets. Pump is a test stand-in
+(`tests/programs/mock-pump`) loaded at Pump's address; Pump's own pricing and account rules are not covered.
+These tests found and fixed a real crash: `BuyHive`/`BuyTarget` overflowed the 4 KB SBF stack (accounts are now boxed).
+A trial deploy to a local validator succeeded (459 KB, ~3.2 SOL rent).
 
-- **No transaction has been sent to any cluster.** Launch, fee sharing, fee collection, buys and burns compile against the official SDK types but have not run.
-- **Devnet support for pump-coin quotes is undocumented.** If devnet lacks it, the first end-to-end test must be a small, explicitly approved mainnet test.
+Pump's IDL documents that any pump coin can be a `create_v2` quote when `Global.maxCurveDepth` > 0, and Pump is
+deployed on devnet. `scripts/devnet/deploy.sh` checks that value first, then runs a full cycle against devnet Pump.
+It has to run off this build environment (no RPC access here).
+
+- **No transaction has been sent to devnet or mainnet yet.** Launch, fee sharing, fee collection, buys and burns compile against the official SDK types but have not run.
+- **Devnet `maxCurveDepth`.** If devnet has it at 0, paired launches cannot be tested there; the first paired test would then be a small, explicitly approved mainnet test.
 - **Transaction size.** `create_v2` with a pump-coin quote plus a first buy may exceed 1232 bytes. The site detects this and stops with a clear message; an address lookup table would then be needed (as in Hatchery).
 - **Fee share to a PDA.** The 20% goes to the vault PDA as a pump fee-sharing shareholder, paid in $HIVE to its token account. Whether pump accepts an off-curve shareholder is unverified. Fallback: a keeper-owned wallet that forwards to the vault.
-- **Vault program CPI.** `buy_hive` / `buy_target` forward a Pump buy with the vault PDA as signer. Account layouts, compute budget and transaction size of that wrapped call are unverified. The program was compiled natively and its math unit-tested; it has not been built for SBF or deployed.
+- **Vault program CPI.** `buy_hive` / `buy_target` forward a Pump buy with the vault PDA as signer. The guard logic is tested in LiteSVM; the real Pump account list, compute budget and transaction size of the wrapped call are verified only by the devnet run.
 - **PumpSwap leg.** Buys are implemented for coins on their bonding curve only. After $HIVE or a target migrates, buys need the pump-amm path (and wSOL wrapping for $HIVE). The program supports it (`wrap_sol`, both program IDs allowed); the keeper client does not yet.
 - **Indexer discovery of coins launched outside Hive.** The curve account does not store its mint, so external coins must be found from `create_v2` transactions. Not implemented; coins launched through Hive are indexed at confirmation.
 - **Trades after migration** are not indexed yet (the indexer watches the curve account).

@@ -39,4 +39,5 @@ Mitigations: low per-cycle cap, guardian pause, alerting on ranking mismatch (no
 - No on-chain price check. An oracle or TWAP bound would remove most keeper price risk.
 - The allowed-instruction list depends on Pump's instruction names staying stable; a Pump upgrade may need a (timelocked) config change.
 - The site's upload limiter is in-memory and per-instance.
-- No integration tests against the real Pump programs yet (see docs/RESEARCH.md section 4).
+- Program tests run against a Pump stand-in (LiteSVM). The devnet script is the first run against the real Pump program (see docs/RESEARCH.md section 4).
+- Not audited.
