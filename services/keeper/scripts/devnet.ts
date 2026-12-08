@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_AMM_PROGRAM_ID, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { OnlinePumpAmmSdk, PUMP_AMM_SDK, canonicalPumpPoolPda } from "@pump-fun/pump-sdk/swap";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { AddressLookupTableProgram, ComputeBudgetProgram, Connection, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { SolanaChainClient } from "../src/chain";
@@ -323,7 +324,8 @@ async function migrate(conn: Connection, wallet: Keypair, sdk: OnlinePumpSdk, mi
   }
   const global = await sdk.fetchGlobal();
   const baseTokenProgram = (await conn.getAccountInfo(mint))!.owner;
-  const quoteTokenProgram = quote.equals(PublicKey.default) ? undefined : (await conn.getAccountInfo(quote))!.owner;
+  // SOL curves store the zero key as quote; their pool is quoted in legacy wSOL (SPL Token).
+  const quoteTokenProgram = quote.equals(PublicKey.default) ? TOKEN_PROGRAM_ID : (await conn.getAccountInfo(quote))!.owner;
   const ix = await PUMP_SDK.migrateV2Instruction({ withdrawAuthority: global.withdrawAuthority, mint, user: wallet.publicKey, quoteMint: quote, baseTokenProgram, quoteTokenProgram });
   const sig = await send(conn, wallet, [ix], [], 1_000_000);
   console.log(`migrated ${mint.toBase58()} -> pool ${canonicalPumpPoolPda(mint, quoteMint).toBase58()}\n  ${tx(sig)}`);
