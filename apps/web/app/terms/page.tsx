@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <>
       <PageHeader title="Terms" lede="Plain terms for using this site. Have a lawyer review them before mainnet." />
-      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#cfccc4] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ivory [&_a]:underline">
+      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#3a362f] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ink [&_a]:underline">
         <p>This is a draft. It has not been reviewed by a lawyer and is not final.</p>
         <h2>The site</h2>
         <p>Hive is an interface to public programs on Solana. It does not hold your funds or keys. Every transaction is signed in your own wallet, and transactions on Solana cannot be reversed.</p>

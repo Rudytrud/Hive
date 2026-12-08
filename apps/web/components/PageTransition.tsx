@@ -99,7 +99,7 @@ export function PageTransition() {
             width: t.tw + 2,
             height: t.size * 2 + 2,
             clipPath: "var(--hex-clip)",
-            background: "#5a4312",
+            background: "#d98a16",
             backfaceVisibility: "hidden",
             animation:
               phase === "cover"
@@ -107,7 +107,7 @@ export function PageTransition() {
                 : `cell-reveal ${REVEAL_MS * 0.6}ms cubic-bezier(0.7,0,0.84,0) ${(1 - t.d) * REVEAL_MS * 0.4}ms both`,
           }}
         >
-          <span className="absolute inset-[1.5px] block" style={{ clipPath: "var(--hex-clip)", background: "linear-gradient(160deg,#262523 0%,#161615 45%,#0d0d0c 100%)" }} />
+          <span className="absolute inset-[1.5px] block" style={{ clipPath: "var(--hex-clip)", background: "linear-gradient(160deg,#fbf4e8 0%,#f4eade 50%,#eadcc6 100%)" }} />
         </span>
       ))}
     </div>

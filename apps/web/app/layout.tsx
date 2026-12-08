@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import "@fontsource/cormorant-garamond/latin-500.css";
-import "@fontsource/cormorant-garamond/latin-500-italic.css";
-import "@fontsource/cormorant-garamond/latin-600.css";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { Nav } from "@/components/Nav";
@@ -18,13 +15,13 @@ export const metadata: Metadata = {
   icons: { icon: "/icon.svg" },
   openGraph: { title: "Hive", description: "Independent tokens. Collective growth.", type: "website" },
 };
-export const viewport: Viewport = { themeColor: "#141414", colorScheme: "dark" };
+export const viewport: Viewport = { themeColor: "#f4eade", colorScheme: "light" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body className="min-h-dvh">
-        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:bg-honey focus:px-4 focus:py-2 focus:text-carbon">
+        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-page">
           Skip to content
         </a>
         <Providers>

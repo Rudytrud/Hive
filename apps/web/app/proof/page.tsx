@@ -13,7 +13,7 @@ function Block({ id, title, children }: { id: string; title: string; children: R
   return (
     <section id={id} className="grid scroll-mt-24 gap-4 border-t border-line py-10 lg:grid-cols-[16rem_1fr] lg:gap-12">
       <h2 className="text-lg font-semibold">{title}</h2>
-      <div className="min-w-0 max-w-[70ch] space-y-4 [overflow-wrap:anywhere] text-[0.9375rem] leading-relaxed text-[#cfccc4] [&_a]:underline [&_code]:font-mono [&_code]:text-[0.8125rem] [&_code]:text-honey [&_li]:ml-5 [&_li]:list-disc [&_li]:pl-1">{children}</div>
+      <div className="min-w-0 max-w-[70ch] space-y-4 [overflow-wrap:anywhere] text-[0.9375rem] leading-relaxed text-[#3a362f] [&_a]:underline [&_code]:font-mono [&_code]:text-[0.8125rem] [&_code]:text-honey [&_li]:ml-5 [&_li]:list-disc [&_li]:pl-1">{children}</div>
     </section>
   );
 }
@@ -28,7 +28,7 @@ export default function Proof() {
       <div className="shell">
         <nav aria-label="On this page" className="flex flex-wrap gap-x-6 gap-y-2 pb-8 text-sm text-muted">
           {[["addresses", "Addresses"], ["permissions", "Permissions"], ["allocation", "Allocation"], ["eligibility", "Eligibility"], ["ranking", "Ranking"], ["cycles", "Cycles"], ["verify", "Verify a cycle"], ["audit", "Audit status"], ["limits", "Known limits"]].map(([id, label]) => (
-            <a key={id} href={`#${id}`} className="underline hover:text-ivory">{label}</a>
+            <a key={id} href={`#${id}`} className="underline hover:text-ink">{label}</a>
           ))}
         </nav>
 

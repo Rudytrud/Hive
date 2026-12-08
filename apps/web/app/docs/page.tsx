@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <>
       <PageHeader title="Documentation" lede="How Hive works, in the order you will meet it." />
-      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#cfccc4] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ivory [&_a]:underline">
+      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#3a362f] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ink [&_a]:underline">
         <h2>What Hive is</h2>
         <p>Hive is a set of tokens that all trade against one token, $HIVE. Trading produces creator fees. A program collects those fees and uses them to buy $HIVE and the three strongest paired tokens, then burns everything it bought.</p>
         <h2>Launching a token</h2>

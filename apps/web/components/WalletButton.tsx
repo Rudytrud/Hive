@@ -51,7 +51,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
           {shortAddress(address)}
         </button>
         {open && (
-          <div role="menu" className="absolute right-0 z-50 mt-2 w-56 border border-line bg-surface p-1 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]">
+          <div role="menu" className="absolute right-0 z-50 mt-2 w-56 border border-line bg-surface p-1 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
             <button
               role="menuitem"
               type="button"
@@ -96,15 +96,15 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
         {connecting ? "Connecting…" : "Connect wallet"}
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-line bg-surface p-1 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.7)]">
+        <div role="menu" className="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-line bg-surface p-1 shadow-[0_18px_40px_-16px_rgba(60,40,10,0.35)]">
           {installed.length === 0 ? (
             <p className="px-3 py-3 text-sm leading-relaxed text-muted">
               No Solana wallet found in this browser. Install{" "}
-              <a className="text-ivory underline" href="https://phantom.com/download" target="_blank" rel="noreferrer">
+              <a className="text-ink underline" href="https://phantom.com/download" target="_blank" rel="noreferrer">
                 Phantom
               </a>{" "}
               or{" "}
-              <a className="text-ivory underline" href="https://solflare.com/download" target="_blank" rel="noreferrer">
+              <a className="text-ink underline" href="https://solflare.com/download" target="_blank" rel="noreferrer">
                 Solflare
               </a>
               , then reload this page.
@@ -131,7 +131,7 @@ export function WalletButton({ fullWidth = false }: { fullWidth?: boolean }) {
         </div>
       )}
       {error && (
-        <p role="alert" className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-danger/50 bg-surface px-3 py-2 text-sm text-ivory">
+        <p role="alert" className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] border border-danger/50 bg-surface px-3 py-2 text-sm text-ink">
           {error}
         </p>
       )}

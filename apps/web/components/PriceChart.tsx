@@ -34,13 +34,13 @@ export function PriceChart({ candles }: { candles: Candle[] }) {
     if (!el.current || data.length === 0) return;
     const chart = createChart(el.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#929292", fontFamily: "var(--font-geist-sans)" },
-      grid: { vertLines: { color: "#222220" }, horzLines: { color: "#222220" } },
-      rightPriceScale: { borderColor: "#2e2e2c" },
-      timeScale: { borderColor: "#2e2e2c", timeVisible: frame.s < 86400 },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#6b655a", fontFamily: "var(--font-geist-sans)" },
+      grid: { vertLines: { color: "#e4dacb" }, horzLines: { color: "#e4dacb" } },
+      rightPriceScale: { borderColor: "#cfc3af" },
+      timeScale: { borderColor: "#cfc3af", timeVisible: frame.s < 86400 },
       handleScroll: { vertTouchDrag: false },
     });
-    const series = chart.addCandlestickSeries({ upColor: "#f5b82e", borderUpColor: "#f5b82e", wickUpColor: "#f5b82e", downColor: "#6b6a66", borderDownColor: "#6b6a66", wickDownColor: "#6b6a66", priceFormat: { type: "price", precision: 9, minMove: 0.000000001 } });
+    const series = chart.addCandlestickSeries({ upColor: "#f5b82e", borderUpColor: "#f5b82e", wickUpColor: "#f5b82e", downColor: "#a89c86", borderDownColor: "#a89c86", wickDownColor: "#a89c86", priceFormat: { type: "price", precision: 9, minMove: 0.000000001 } });
     series.setData(data);
     chart.timeScale().fitContent();
     return () => chart.remove();
@@ -53,7 +53,7 @@ export function PriceChart({ candles }: { candles: Candle[] }) {
     <div>
       <div role="group" aria-label="Chart timeframe" className="mb-3 flex gap-1">
         {FRAMES.map((f) => (
-          <button key={f.label} type="button" aria-pressed={f.label === frame.label} onClick={() => setFrame(f)} className={`min-h-11 min-w-11 px-3 text-sm ${f.label === frame.label ? "bg-raised text-ivory" : "text-muted hover:text-ivory"}`}>
+          <button key={f.label} type="button" aria-pressed={f.label === frame.label} onClick={() => setFrame(f)} className={`min-h-11 min-w-11 px-3 text-sm ${f.label === frame.label ? "bg-raised text-ink" : "text-muted hover:text-ink"}`}>
             {f.label}
           </button>
         ))}

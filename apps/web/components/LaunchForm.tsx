@@ -194,7 +194,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
               accept="image/png,image/jpeg,image/webp,image/gif"
               aria-invalid={!!errors.image}
               aria-describedby={errors.image ? "image-err" : "image-hint"}
-              className="block w-full text-sm text-muted file:mr-4 file:min-h-11 file:cursor-pointer file:border-0 file:bg-raised file:px-4 file:text-sm file:text-ivory"
+              className="block w-full text-sm text-muted file:mr-4 file:min-h-11 file:cursor-pointer file:border-0 file:bg-raised file:px-4 file:text-sm file:text-ink"
               onChange={(e) => {
                 setFile(e.target.files?.[0] ?? null);
                 setErrors((er) => ({ ...er, image: undefined }));
@@ -238,7 +238,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
             ["Creator fees", `${100 - PROTOCOL.treasuryFeeSharePct}% to you, ${PROTOCOL.treasuryFeeSharePct}% to the Hive treasury`],
             ["Wallet approvals", "One prompt, two transactions: create, then fee share"],
           ].map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-4 border-b border-[#262624] pb-3">
+            <div key={k} className="flex justify-between gap-4 border-b border-[#ddd2c0] pb-3">
               <dt className="shrink-0 text-muted">{k}</dt>
               <dd className="text-right">{v}</dd>
             </div>
@@ -268,7 +268,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
         </div>
 
         <div aria-live="polite" className="mt-4 min-h-5 text-sm">
-          {working && <p className="text-ivory">{STEP_TEXT[step]}…</p>}
+          {working && <p className="text-ink">{STEP_TEXT[step]}…</p>}
           {failure && (
             <p role="alert" className="text-danger">
               {failure}

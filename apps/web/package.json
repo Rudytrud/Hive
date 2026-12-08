@@ -9,7 +9,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource/cormorant-garamond": "^5.3.1",
     "@hive/config": "workspace:*",
     "@hive/database": "workspace:*",
     "@hive/ranking": "workspace:*",

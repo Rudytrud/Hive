@@ -48,7 +48,7 @@ export function TokenTable({ tokens, compactView = false }: { tokens: TokenRow[]
                   </Link>
                 </td>
                 <td className="num text-right">{mc === null ? "–" : hive(mc)}</td>
-                {!compactView && <td className={`num text-right ${ch === null ? "text-muted" : ch < 0 ? "text-danger" : "text-ivory"}`}>{ch === null ? "–" : pct(ch)}</td>}
+                {!compactView && <td className={`num text-right ${ch === null ? "text-muted" : ch < 0 ? "text-danger" : "text-ink"}`}>{ch === null ? "–" : pct(ch)}</td>}
                 <td className="num text-right">{hive(big(t.volume24h) ?? 0n)}</td>
                 {!compactView && <td className="num text-right">{liq === null ? "–" : hive(liq)}</td>}
                 <td>{t.complete ? <span className="text-sm text-muted">Migrated</span> : <Meter bps={t.bondingProgressBps} label={`Bonding progress for ${t.symbol ?? t.mint}`} />}</td>

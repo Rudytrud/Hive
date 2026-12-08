@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-1 border-b border-[#242422] py-3.5 sm:grid-cols-[14rem_1fr]">
+    <div className="grid gap-1 border-b border-[#ddd2c0] py-3.5 sm:grid-cols-[14rem_1fr]">
       <dt className="text-sm text-muted">{label}</dt>
       <dd className="text-[0.9375rem]">{children}</dd>
     </div>
@@ -49,7 +49,7 @@ export default async function Treasury() {
       <Section title="Allocation"><SplitBar /></Section>
 
       <Section title="Accounts and roles">
-        <dl className="border-t border-[#242422]">
+        <dl className="border-t border-[#ddd2c0]">
           <Row label="Treasury vault (holds SOL)">{env.NEXT_PUBLIC_TREASURY_PDA ? <CopyAddress value={env.NEXT_PUBLIC_TREASURY_PDA} full /> : <NotYet />}</Row>
           <Row label="Owning program">{env.NEXT_PUBLIC_HIVE_PROGRAM_ID ? <CopyAddress value={env.NEXT_PUBLIC_HIVE_PROGRAM_ID} full /> : <NotYet />}</Row>
           <Row label="$HIVE mint">{env.NEXT_PUBLIC_HIVE_MINT ? <CopyAddress value={env.NEXT_PUBLIC_HIVE_MINT} full /> : <span className="text-muted">Not launched yet</span>}</Row>

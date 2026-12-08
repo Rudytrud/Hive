@@ -6,11 +6,11 @@ export function SplitBar() {
   return (
     <figure>
       <div className="flex h-16 w-full gap-px" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
-        <div className="flex items-center px-5 text-sm font-semibold text-[#171204]" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "linear-gradient(180deg,#ffd35c 0%,#f5b82e 45%,#d99a1c 100%)", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.4)" }}>
+        <div className="flex items-center px-5 text-base font-bold text-ink" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "#f5b82e" }}>
           $HIVE {PROTOCOL.hiveSharePct}%
         </div>
         {Array.from({ length: PROTOCOL.targets }, (_, i) => (
-          <div key={i} className="flex flex-1 items-center justify-center border border-line bg-surface px-2 text-sm text-ivory">
+          <div key={i} className="flex flex-1 items-center justify-center border border-ink bg-transparent px-2 text-sm text-ink">
             <span className="num">#{i + 1}</span>
             <span className="num ml-1.5 hidden text-muted sm:inline">{slot}%</span>
           </div>

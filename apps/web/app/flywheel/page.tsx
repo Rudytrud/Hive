@@ -51,7 +51,7 @@ export default async function Flywheel() {
 
       <Section title="Allocation"><SplitBar /></Section>
 
-      <Section title="Top eligible tokens" aside={<Link href="/proof#ranking" className="underline hover:text-ivory">Ranking method</Link>}>
+      <Section title="Top eligible tokens" aside={<Link href="/proof#ranking" className="underline hover:text-ink">Ranking method</Link>}>
         {tokens.state === "error" ? <LoadError message={tokens.message} /> : eligible.length === 0 ? (
           <Empty title="No token is eligible yet" body="A token becomes eligible when it is paired directly to $HIVE, is old enough, and has enough real buyers. The top three by score are bought each cycle." />
         ) : <TokenTable tokens={eligible.slice(0, 3)} compactView />}

@@ -58,7 +58,7 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {links.map(([label, href]) => (
-            <a key={label} href={href} target="_blank" rel="noreferrer nofollow" className="text-sm text-muted underline hover:text-ivory">{label}</a>
+            <a key={label} href={href} target="_blank" rel="noreferrer nofollow" className="text-sm text-muted underline hover:text-ink">{label}</a>
           ))}
           <a href={tradeUrl} target="_blank" rel="noreferrer" className="btn btn-primary">Trade on Pump.fun</a>
         </div>
@@ -99,7 +99,7 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
         />
         {t.eligible === false && t.reason && (
           <p className="mt-4 text-[0.9375rem] text-muted">
-            Why it is not eligible: {REASON_TEXT[t.reason as IneligibleReason] ?? t.reason}. <Link href="/proof#eligibility" className="underline hover:text-ivory">Eligibility rules</Link>
+            Why it is not eligible: {REASON_TEXT[t.reason as IneligibleReason] ?? t.reason}. <Link href="/proof#eligibility" className="underline hover:text-ink">Eligibility rules</Link>
           </p>
         )}
         {history.length > 0 && (

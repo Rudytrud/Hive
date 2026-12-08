@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <>
       <PageHeader title="Risk disclosures" lede="Read this before you launch or buy anything." />
-      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#cfccc4] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ivory [&_a]:underline">
+      <div className="shell max-w-[46rem] space-y-5 pb-10 text-[0.9375rem] leading-relaxed text-[#3a362f] [&_h2]:pt-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-ink [&_a]:underline">
         <h2>You can lose everything</h2>
         <p>Tokens launched on bonding curves are highly volatile and most lose nearly all of their value. Only use money you can afford to lose.</p>
         <h2>The program is not audited</h2>

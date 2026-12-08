@@ -66,7 +66,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
             <>
               <TokenTable tokens={rows} />
               <p className="mt-4 text-sm text-muted">
-                {rows.length} {rows.length === 1 ? "token" : "tokens"}. Values are in $HIVE, the currency these tokens trade in. <Link href="/proof#ranking" className="underline hover:text-ivory">How ranking works</Link>
+                {rows.length} {rows.length === 1 ? "token" : "tokens"}. Values are in $HIVE, the currency these tokens trade in. <Link href="/proof#ranking" className="underline hover:text-ink">How ranking works</Link>
               </p>
             </>
           )}

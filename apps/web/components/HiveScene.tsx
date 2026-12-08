@@ -12,20 +12,20 @@ export interface SceneToken {
 }
 
 /**
- * One continuous scene for the whole homepage: a field of black-lacquer cells with a gold
+ * One continuous scene for the whole homepage: a field of pale wax cells with a honey-filled
  * $HIVE cell at the centre. `stage` (0..6, fractional) comes from scroll and decides both
  * where the camera is and what the comb is doing, so the six steps of the flywheel are
  * acted out by the object itself instead of drawn as a diagram.
  */
 const RADIUS = 7;
-const GAP = 0.055;
+const GAP = 0.075;
 const SQ3 = Math.sqrt(3);
 const TARGETS = [1, 3, 5]; // ring-one slots that play the three selected tokens
 
-const LACQUER = new THREE.Color(0.028, 0.027, 0.025);
-const GOLD = new THREE.Color("#e0a92c");
-const HOT = new THREE.Color(1.5, 1.02, 0.32);
-const EMBER = new THREE.Color(2.2, 0.55, 0.06);
+const LACQUER = new THREE.Color("#e3bf78"); // wax
+const GOLD = new THREE.Color("#e08a0c");
+const HOT = new THREE.Color("#f5a516");
+const EMBER = new THREE.Color("#b5350a");
 
 interface Cell {
   x: number;
@@ -103,8 +103,8 @@ function Studio() {
     const pmrem = new THREE.PMREMGenerator(gl);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
     scene.environment = env;
-    scene.environmentIntensity = 0.5;
-    scene.fog = new THREE.Fog("#141414", 9, 24);
+    scene.environmentIntensity = 0.55;
+    scene.fog = new THREE.Fog("#f4eade", 10, 26);
     return () => {
       scene.environment = null;
       scene.fog = null;
@@ -123,10 +123,10 @@ function Comb({ stageRef, tokens, onHover, onPick }: { stageRef: MutableRefObjec
   const { camera, size, pointer } = useThree();
 
   const geometry = useMemo(hexPrism, []);
-  const material = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#ffffff", metalness: 1, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.12 }), []);
-  const plate = useMemo(() => new THREE.MeshStandardMaterial({ color: "#7a5a16", metalness: 1, roughness: 0.38 }), []);
+  const material = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#ffffff", metalness: 0, roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.25, emissive: new THREE.Color("#8a4a00"), emissiveIntensity: 0.1 }), []);
+  const plate = useMemo(() => new THREE.MeshStandardMaterial({ color: "#8f4a08", metalness: 0, roughness: 0.6 }), []);
   const faceGeo = useMemo(() => new THREE.PlaneGeometry(1.25, 1.25).rotateX(-Math.PI / 2), []);
-  const textures = useMemo(() => [label("$HIVE", "#1a1407"), ...tokens.slice(0, 6).map((t) => label(`$${t.symbol}`.slice(0, 9), "#f5f2ea"))], [tokens]);
+  const textures = useMemo(() => [label("$HIVE", "#141414"), ...tokens.slice(0, 6).map((t) => label(`$${t.symbol}`.slice(0, 9), "#141414"))], [tokens]);
 
   const smoothed = useRef(0);
   const start = useRef<number | null>(null);
@@ -234,7 +234,7 @@ function Comb({ stageRef, tokens, onHover, onPick }: { stageRef: MutableRefObjec
     });
 
     if (glow.current) {
-      glow.current.intensity = 3 + w[3] * 22 + w[5] * 16 + burn * 30 + w[2] * 6;
+      glow.current.intensity = 2 + w[3] * 14 + w[5] * 10 + burn * 22 + w[2] * 4;
       glow.current.color.copy(burn > 0.2 ? EMBER : GOLD);
       glow.current.position.set(0, 3.2 + w[3] * 1.2, 0.2);
     }
@@ -242,7 +242,7 @@ function Comb({ stageRef, tokens, onHover, onPick }: { stageRef: MutableRefObjec
 
   return (
     <group>
-      <pointLight ref={glow} color="#e0a92c" intensity={6} distance={12} decay={1.6} />
+      <pointLight ref={glow} color="#f0a21f" intensity={6} distance={12} decay={1.6} />
       <mesh position={[0, -0.42, 0]} rotation={[-Math.PI / 2, 0, 0]} material={plate}>
         <circleGeometry args={[RADIUS * 2.1, 48]} />
       </mesh>
@@ -290,13 +290,13 @@ export default function HiveScene({ stageRef, tokens, active, onHover, onPick, o
       gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
-        gl.toneMappingExposure = 1.08;
+        gl.toneMappingExposure = 1.0;
         onReady();
       }}
     >
       <Studio />
-      <directionalLight position={[-6, 9, 4]} intensity={2.2} color="#fff4dc" />
-      <directionalLight position={[7, 3, -6]} intensity={1.3} color="#d98a16" />
+      <directionalLight position={[-6, 9, 4]} intensity={1.6} color="#fff1d0" />
+      <directionalLight position={[7, 3, -6]} intensity={0.9} color="#ffb347" />
       <Comb stageRef={stageRef} tokens={tokens} onHover={onHover} onPick={onPick} />
     </Canvas>
   );

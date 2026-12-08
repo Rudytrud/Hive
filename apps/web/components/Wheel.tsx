@@ -19,15 +19,15 @@ export function Wheel({ state }: { state: CycleState | "not_started" }) {
 
   return (
     <svg viewBox="0 0 360 360" className="w-full max-w-[24rem]" role="img" aria-label={`Flywheel state: ${centre}`}>
-      <polygon points={hexPoints(C, C, R)} fill="none" stroke="#2e2e2c" strokeWidth="1.5" />
+      <polygon points={hexPoints(C, C, R)} fill="none" stroke="#cfc3af" strokeWidth="1.5" />
       {activeIndex >= 0 && executing && (
         <polygon points={hexPoints(C, C, R)} fill="none" stroke="#F5B82E" strokeWidth="2" strokeDasharray="60 684" strokeLinecap="round">
           <animate attributeName="stroke-dashoffset" from="0" to="-744" dur="6s" repeatCount="indefinite" />
         </polygon>
       )}
-      <polygon points={hexPoints(C, C, 66)} fill="#1c1c1c" stroke={halted ? "#e5674f" : "#2e2e2c"} strokeWidth="1.5" />
+      <polygon points={hexPoints(C, C, 66)} fill="#efe5d6" stroke={halted ? "#e5674f" : "#cfc3af"} strokeWidth="1.5" />
       {centre.split(/, | (?=awaiting|execution|purchased)/).slice(0, 2).map((line, i, arr) => (
-        <text key={line} x={C} y={C + 5 + (i - (arr.length - 1) / 2) * 18} textAnchor="middle" fontSize="13" fontWeight="600" fill={halted ? "#e5674f" : "#F5F2EA"}>
+        <text key={line} x={C} y={C + 5 + (i - (arr.length - 1) / 2) * 18} textAnchor="middle" fontSize="13" fontWeight="600" fill={halted ? "#e5674f" : "#141414"}>
           {line}
         </text>
       ))}
@@ -40,8 +40,8 @@ export function Wheel({ state }: { state: CycleState | "not_started" }) {
         const ly = C + (R + 30) * Math.sin(a);
         return (
           <g key={p}>
-            <polygon points={hexPoints(x, y, 12)} fill={on ? "#F5B82E" : "#141414"} stroke={on ? "#F5B82E" : "#45443f"} strokeWidth="1.5" />
-            <text x={lx} y={ly + 4} textAnchor="middle" fontSize="11.5" fill={on ? "#F5F2EA" : "#929292"} fontWeight={on ? 600 : 400}>
+            <polygon points={hexPoints(x, y, 12)} fill={on ? "#F5B82E" : "#F4EADE"} stroke={on ? "#F5B82E" : "#b3a791"} strokeWidth="1.5" />
+            <text x={lx} y={ly + 4} textAnchor="middle" fontSize="11.5" fill={on ? "#141414" : "#6b655a"} fontWeight={on ? 600 : 400}>
               {SHORT[p]}
             </text>
           </g>

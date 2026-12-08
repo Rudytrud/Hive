@@ -8,7 +8,7 @@ export function CopyAddress({ value, full = false }: { value: string; full?: boo
   return (
     <button
       type="button"
-      className="num inline-flex min-h-8 max-w-full min-w-0 items-center gap-2 font-mono text-[0.8125rem] text-muted transition-colors hover:text-ivory"
+      className="num inline-flex min-h-8 max-w-full min-w-0 items-center gap-2 font-mono text-[0.8125rem] text-muted transition-colors hover:text-ink"
       aria-label={copied ? "Address copied" : `Copy address ${value}`}
       onClick={async () => {
         try {

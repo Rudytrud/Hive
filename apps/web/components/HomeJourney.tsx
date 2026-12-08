@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { PROTOCOL } from "@/lib/env";
+import { canRun3D } from "./HeroComb";
 import type { SceneToken } from "./HiveScene";
 import { hexPoints } from "./Logo";
 
@@ -19,42 +20,19 @@ const STAGES = [
   { name: "Burns", title: "Then it burns everything it bought.", body: "Supply leaves for good, in the same cycle, with a transaction anyone can check. Then the cycle begins again." },
 ];
 
-function canRun3D(): boolean {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
-  if (nav.connection?.saveData) return false;
-  if ((nav.deviceMemory ?? 8) <= 2 || (nav.hardwareConcurrency ?? 8) <= 2) return false;
-  try {
-    const c = document.createElement("canvas");
-    return !!(c.getContext("webgl2") || c.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
-/** Still image of the comb for reduced motion, data-saver and low-power devices. */
+/** Still comb for reduced motion, data-saver and low-power devices. */
 function StillComb() {
-  const s = 44;
+  const s = 46;
   const SQ3 = Math.sqrt(3);
   const cells: Array<[number, number, number]> = [];
   for (let q = -5; q <= 5; q++) for (let r = Math.max(-5, -q - 5); r <= Math.min(5, -q + 5); r++) cells.push([q, r, Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r))]);
   return (
     <svg viewBox="0 0 900 700" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
-      <defs>
-        <linearGradient id="lacquer" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#262624" />
-          <stop offset="1" stopColor="#101010" />
-        </linearGradient>
-        <linearGradient id="gilt" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ffd766" />
-          <stop offset="1" stopColor="#b9801a" />
-        </linearGradient>
-      </defs>
-      <g transform="translate(560 350)">
+      <g transform="translate(600 350)">
         {cells.map(([q, r, ring]) => (
-          <polygon key={`${q},${r}`} points={hexPoints(s * SQ3 * (q + r / 2), s * 1.5 * r, s - 3)} fill={ring === 0 ? "url(#gilt)" : "url(#lacquer)"} stroke="#6b4f14" strokeWidth="1" opacity={ring === 0 ? 1 : Math.max(0.12, 1 - ring * 0.17)} />
+          <polygon key={`${q},${r}`} points={hexPoints(s * SQ3 * (q + r / 2), s * 1.5 * r, s - 3)} fill={ring === 0 ? "#F5B82E" : "#EAD9B8"} stroke="#D98A16" strokeWidth="1" opacity={ring === 0 ? 1 : Math.max(0.15, 1 - ring * 0.16)} />
         ))}
-        <text x="0" y="5" textAnchor="middle" fontSize="13" fontWeight="650" fill="#1a1407">
+        <text x="0" y="5" textAnchor="middle" fontSize="13" fontWeight="700" fill="#141414">
           $HIVE
         </text>
       </g>
@@ -62,13 +40,14 @@ function StillComb() {
   );
 }
 
-export function HomeJourney({ tokens, live }: { tokens: SceneToken[]; live: boolean }) {
+/** Six screens. The scene stays put while the copy scrolls past; scroll position drives the camera and the comb. */
+export function HomeJourney({ tokens }: { tokens: SceneToken[] }) {
   const router = useRouter();
   const journey = useRef<HTMLDivElement>(null);
   const stageRef = useRef(0);
   const [use3D, setUse3D] = useState(false);
   const [ready, setReady] = useState(false);
-  const [inView, setInView] = useState(true);
+  const [inView, setInView] = useState(false);
   const [activeStage, setActiveStage] = useState(0);
   const [slot, setSlot] = useState<number | null>(null);
 
@@ -78,36 +57,35 @@ export function HomeJourney({ tokens, live }: { tokens: SceneToken[]; live: bool
       const el = journey.current;
       if (!el) return;
       const vh = window.innerHeight;
-      const top = el.getBoundingClientRect().top;
-      const stage = Math.min(6, Math.max(0, -top / vh));
+      const rect = el.getBoundingClientRect();
+      // Stage 1 when the first screen is pinned, 6 on the last; 0 while the section is still arriving.
+      const stage = Math.min(6, Math.max(0, 1 - rect.top / vh));
       stageRef.current = stage;
       setActiveStage(Math.round(stage));
-      setInView(el.getBoundingClientRect().bottom > 0);
+      setInView(rect.top < vh && rect.bottom > 0 && document.visibilityState === "visible");
     };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
-    const onVis = () => setInView(document.visibilityState === "visible" && (journey.current?.getBoundingClientRect().bottom ?? 0) > 0);
-    document.addEventListener("visibilitychange", onVis);
+    document.addEventListener("visibilitychange", onScroll);
     return () => {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
-      document.removeEventListener("visibilitychange", onVis);
+      document.removeEventListener("visibilitychange", onScroll);
     };
   }, []);
 
   const token = slot && slot > 0 ? tokens[slot - 1] ?? null : null;
-  const caption = slot === null ? null : slot === 0 ? "$HIVE: every other cell is paired to it." : token ? `${token.name} ($${token.symbol})` : "Open cell. No token is paired here yet.";
+  const pinned = inView && activeStage >= 1 && (journey.current?.getBoundingClientRect().bottom ?? 0) > (typeof window === "undefined" ? 0 : window.innerHeight * 0.6);
 
   return (
-    <div ref={journey} className="relative">
-      {/* The scene stays fixed behind the story and is cut off by the solid sections that follow. */}
-      <div className="pointer-events-none sticky top-0 -z-0 h-[100svh] w-full overflow-hidden" style={{ marginBottom: "-100svh" }}>
+    <div ref={journey} className="relative border-t border-ink" id="how-it-works">
+      <div className="pointer-events-none sticky top-0 h-[100svh] w-full overflow-hidden" style={{ marginBottom: "-100svh" }}>
         <div className={`absolute inset-0 transition-opacity duration-1000 ${use3D && ready ? "opacity-0" : "opacity-100"}`}>
           <StillComb />
         </div>
         {use3D && (
-          <div className={`pointer-events-auto absolute inset-0 transition-opacity duration-[1400ms] ${ready ? "opacity-100" : "opacity-0"}`}>
+          <div className={`pointer-events-auto absolute inset-0 transition-opacity duration-[1200ms] ${ready ? "opacity-100" : "opacity-0"}`}>
             <HiveScene
               stageRef={stageRef}
               tokens={tokens}
@@ -122,72 +100,42 @@ export function HomeJourney({ tokens, live }: { tokens: SceneToken[]; live: bool
             />
           </div>
         )}
-        {/* Scrims keep the type readable over the scene. */}
-        <div className="absolute inset-0 hidden bg-[linear-gradient(90deg,#141414_0%,rgba(20,20,20,0.86)_26%,rgba(20,20,20,0.28)_52%,transparent_70%)] md:block" />
-        <div className="absolute inset-0 bg-[linear-gradient(0deg,#141414_0%,rgba(20,20,20,0.9)_30%,rgba(20,20,20,0.15)_58%,transparent_72%)] md:hidden" />
-        <div className="absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(0deg,#141414,transparent)]" />
+        {/* Paper-coloured scrims keep the type readable over the scene. */}
+        <div className="absolute inset-0 hidden bg-[linear-gradient(90deg,#f4eade_0%,rgba(244,234,222,0.9)_28%,rgba(244,234,222,0.3)_52%,transparent_68%)] md:block" />
+        <div className="absolute inset-0 bg-[linear-gradient(0deg,#f4eade_0%,rgba(244,234,222,0.94)_32%,rgba(244,234,222,0.2)_58%,transparent_72%)] md:hidden" />
+        <div className="absolute inset-x-0 top-0 h-28 bg-[linear-gradient(180deg,#f4eade,transparent)]" />
+        <div className="absolute inset-x-0 bottom-0 h-28 bg-[linear-gradient(0deg,#f4eade,transparent)]" />
       </div>
 
-      {/* Stage rail: the diagram of the mechanism. It tracks the scene. */}
-      <ol
-        aria-label="Flywheel stages"
-        className={`fixed right-[clamp(1rem,3vw,2.5rem)] top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-4 transition-opacity duration-500 lg:flex ${activeStage >= 1 && inView ? "opacity-100" : "pointer-events-none opacity-0"}`}
-      >
+      {/* Stage rail: the diagram of the mechanism, in step with the scene. */}
+      <ol aria-label="Flywheel stages" className={`fixed right-[clamp(1rem,3vw,2.5rem)] top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-4 transition-opacity duration-500 lg:flex ${pinned ? "opacity-100" : "pointer-events-none opacity-0"}`}>
         {STAGES.map((s, i) => {
           const on = activeStage === i + 1;
           return (
             <li key={s.name} className="flex items-center justify-end gap-3" aria-current={on ? "step" : undefined}>
-              <span className={`text-[0.8125rem] transition-colors duration-300 ${on ? "text-ivory" : "text-[#8d8d8b]"}`}>{s.name}</span>
-              <span className={`h-2.5 w-2.5 transition-colors duration-300 ${on ? "bg-honey" : "bg-[#4a4946]"}`} style={{ clipPath: "var(--hex-clip)" }} />
+              <span className={`text-sm transition-colors duration-300 ${on ? "font-semibold text-ink" : "text-[#6b655a]"}`}>{s.name}</span>
+              <span className={`h-3 w-3 transition-colors duration-300 ${on ? "bg-amber" : "bg-[#b3a791]"}`} style={{ clipPath: "var(--hex-clip)" }} />
             </li>
           );
         })}
       </ol>
 
-      <section className="shell relative z-10 flex min-h-[100svh] flex-col justify-end pb-[clamp(3rem,9vh,6.5rem)] pt-28 md:justify-center md:pb-0">
-        <div className="max-w-[40rem]" data-enter>
-          <h1 className="display text-[clamp(3rem,7.4vw,6rem)] leading-[0.94]">
-            Independent tokens.
-            <br />
-            <em>Collective growth.</em>
-          </h1>
-          <p className="mt-7 max-w-[40ch] text-[1.0625rem] leading-relaxed text-[#b9b6ae] md:text-lg">
-            Launch tokens into a connected Solana ecosystem powered by an automated buyback-and-burn engine.
-          </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Link href="/launch" className="btn btn-primary">
-              Launch a Token
-            </Link>
-            <Link href="/explore" className="btn btn-ghost">
-              Explore the Hive
-            </Link>
-          </div>
-          <p aria-live="polite" className="mt-6 min-h-5 text-sm text-[#a3a09a]">
-            {caption}
-            {token && (
-              <>
-                {" "}
-                <Link href={`/coins/${token.mint}`} className="text-ivory underline">
+      {STAGES.map((s, i) => (
+        <section key={s.name} className="shell relative z-10 flex min-h-[100svh] flex-col justify-end pb-[clamp(3rem,10vh,7rem)] md:justify-center md:pb-0">
+          <div className="max-w-[34rem]">
+            <p className="num mb-5 text-sm font-medium text-[#6b655a]">
+              {i + 1} of 6 <span className="lg:hidden">· {s.name}</span>
+            </p>
+            <h2 className="display text-[clamp(2.25rem,4.6vw,4rem)] leading-[0.98]">{s.title}</h2>
+            <p className="mt-6 max-w-[40ch] text-[1.125rem] leading-relaxed text-[#3a362f]">{s.body}</p>
+            {token && i === 3 && (
+              <p className="mt-4 text-sm">
+                {token.name} (${token.symbol}){" "}
+                <Link href={`/coins/${token.mint}`} className="underline">
                   Open token page
                 </Link>
-              </>
+              </p>
             )}
-          </p>
-        </div>
-        <p className="absolute bottom-6 right-[clamp(1.25rem,4vw,2.5rem)] hidden items-center gap-3 text-sm text-[#a3a09a] md:flex">
-          <span className={`h-2 w-2 ${live ? "bg-honey" : "bg-[#6b6a66]"}`} style={{ clipPath: "var(--hex-clip)" }} />
-          {live ? "Protocol live" : "Prelaunch"}
-          <span aria-hidden="true" className="ml-4 h-10 w-px bg-[linear-gradient(#f5b82e,transparent)]" />
-          Scroll to follow a cycle
-        </p>
-      </section>
-
-      {STAGES.map((s) => (
-        <section key={s.name} className="shell relative z-10 flex min-h-[100svh] flex-col justify-end pb-[clamp(3rem,10vh,7rem)] md:justify-center md:pb-0">
-          <div className="max-w-[30rem]">
-            <p className="mb-4 text-sm text-honey lg:hidden">{s.name}</p>
-            <h2 className="display text-[clamp(2.25rem,4.6vw,3.75rem)] leading-[1.02]">{s.title}</h2>
-            <p className="mt-5 max-w-[42ch] text-[1.0625rem] leading-relaxed text-[#b9b6ae]">{s.body}</p>
           </div>
         </section>
       ))}

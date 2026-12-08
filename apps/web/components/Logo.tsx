@@ -22,17 +22,17 @@ export function LogoMark({ size = 28, mono = false, className }: { size?: number
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" className={className} aria-hidden="true" focusable="false">
       <polygon points={hexPoints(...CENTRES[0], R)} fill={mono ? "currentColor" : "#F5B82E"} />
-      <polygon points={hexPoints(...CENTRES[1], R)} fill="currentColor" />
-      <polygon points={hexPoints(...CENTRES[2], R)} fill="currentColor" />
+      <polygon points={hexPoints(...CENTRES[1], R)} fill={mono ? "currentColor" : "#F5B82E"} />
+      <polygon points={hexPoints(...CENTRES[2], R)} fill={mono ? "currentColor" : "#EFA81F"} />
     </svg>
   );
 }
 
-export function Logo({ size = 26 }: { size?: number }) {
+export function Logo({ size = 38 }: { size?: number }) {
   return (
-    <span className="inline-flex items-center gap-2.5 text-ivory">
+    <span className="inline-flex items-center gap-2.5 text-ink">
       <LogoMark size={size} />
-      <span className="text-[1.0625rem] font-semibold tracking-[-0.03em]">Hive</span>
+      <span className="text-[1.75rem] font-bold leading-none tracking-[-0.045em]">Hive</span>
     </span>
   );
 }
