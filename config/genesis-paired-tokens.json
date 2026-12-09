@@ -1,0 +1,28 @@
+{
+  "$comment": "Coins launched together with $HIVE (docs/MAINNET-LAUNCH-RUNBOOK.md step 4b). List any number of paired tokens. Names and tickers are final (Pip, Dec 8 2026). Images, descriptions and metadata URIs are PLACEHOLDERS: replace them before mainnet. A uri starting with / is resolved against the site URL at launch time. devBuyHive is in whole $HIVE (6 decimals allowed); devBuySol in SOL. treasuryShareBps is the share of the coin's creator fees routed to the Hive vault (2000 = 20%, the same as a normal site launch).",
+  "hive": {
+    "name": "Hive",
+    "symbol": "HIVE",
+    "uri": "/genesis/hive.json",
+    "devBuySol": "0.05",
+    "placeholder": true
+  },
+  "pairedTokens": [
+    {
+      "name": "Bee",
+      "symbol": "BEE",
+      "uri": "/genesis/bee.json",
+      "devBuyHive": "0",
+      "treasuryShareBps": 2000,
+      "placeholderMetadata": true
+    },
+    {
+      "name": "Honey",
+      "symbol": "HONEY",
+      "uri": "/genesis/honey.json",
+      "devBuyHive": "0",
+      "treasuryShareBps": 2000,
+      "placeholderMetadata": true
+    }
+  ]
+}

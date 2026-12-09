@@ -1,0 +1,9 @@
+{
+  "name": "Honey",
+  "symbol": "HONEY",
+  "description": "PLACEHOLDER metadata for $HONEY, launched together with $HIVE on Hive. Replace before mainnet.",
+  "image": "https://hive-launchpad.vercel.app/genesis/honey.svg",
+  "showName": true,
+  "createdOn": "https://hive-launchpad.vercel.app",
+  "website": "https://hive-launchpad.vercel.app"
+}
