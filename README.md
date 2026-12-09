@@ -34,7 +34,7 @@ so the site deploys as one Vercel project.
 pnpm install
 pnpm test          # 30 tests
 anchor build --no-idl   # then: cargo-build-sbf --manifest-path tests/programs/mock-pump/Cargo.toml
-cargo test -p hive-vault # 7 on-chain tests in LiteSVM + 4 unit tests
+cargo test -p hive-vault # 28 on-chain tests in LiteSVM + 7 unit tests
 pnpm dev           # site at http://localhost:3000, prelaunch mode by default
 ```
 
