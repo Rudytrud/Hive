@@ -4,7 +4,7 @@
  * browser wallet, then checks that the coin's pages render.
  *
  *   APP_URL=http://localhost:3100 LAUNCH_WALLET=keys/throwaway.json SOLANA_RPC_URL=... \
- *   NEXT_PUBLIC_HIVE_MINT=... NEXT_PUBLIC_TREASURY_PDA=... pnpm exec tsx scripts/e2e-launch.ts
+ *   NEXT_PUBLIC_HIVE_MINT=... NEXT_PUBLIC_HIVE_FEE_WALLET=... pnpm exec tsx scripts/e2e-launch.ts
  *
  * Devnet only: it refuses to run unless NEXT_PUBLIC_SOLANA_NETWORK is devnet.
  */
@@ -87,7 +87,7 @@ async function main() {
     connection,
     creator: wallet.publicKey,
     hiveMint: new PublicKey(process.env.NEXT_PUBLIC_HIVE_MINT!),
-    treasury: new PublicKey(process.env.NEXT_PUBLIC_TREASURY_PDA!),
+    treasury: new PublicKey(process.env.NEXT_PUBLIC_HIVE_FEE_WALLET!),
     treasuryShareBps: Number(process.env.NEXT_PUBLIC_TREASURY_FEE_SHARE_BPS ?? 2000),
     name,
     symbol,

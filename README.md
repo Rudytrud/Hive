@@ -3,7 +3,12 @@
 Independent tokens. Collective growth.
 
 A Solana launchpad where every token is paired to $HIVE through Pump.fun's custom quote tokens,
-and creator fees fund an automated buyback-and-burn of $HIVE and the three top-ranked paired tokens.
+and creator fees fund a buyback-and-burn of $HIVE and the three top-ranked paired tokens.
+
+**Mainnet plan (Dec 2026): no program, no bot.** Creator fees go to the dev wallet (`NEXT_PUBLIC_HIVE_FEE_WALLET`, mainnet
+default `73koKS…hZMw`) through Pump.fun's own fee sharing. The dev claims, buys back and burns from that wallet on
+`/admin/burn` (`apps/web/lib/burn.ts`), signing in his own browser wallet. The vault program and the keeper below are
+legacy and stay idle unless `NEXT_PUBLIC_HIVE_PROGRAM_ID` is set. See `docs/MAINNET-LAUNCH-RUNBOOK.md`.
 
 **State of this repository: prelaunch build. Nothing is deployed on-chain, nothing is audited,
 and no transaction has been tested against a cluster.** See `docs/RESEARCH.md` for exactly what is
@@ -13,9 +18,9 @@ verified and what is not, and `docs/SECURITY.md` for trust assumptions.
 
 ```
 apps/web            Next.js site + API routes (Vercel)
-programs/hive-vault Anchor program: treasury, cycle commitments, guarded buys, burns, timelock, pause
+programs/hive-vault Anchor program (legacy, not deployed): treasury, cycle commitments, guarded buys, burns, timelock, pause
 services/ranking    Deterministic ranking engine (buyers-volume-v1) and snapshot hashing
-services/keeper     Cycle state machine, Solana client, health endpoint (VPS)
+services/keeper     Program cycle state machine (legacy, idle without the program)
 services/indexer    Curve/trade/vault-event indexer with checkpoints (VPS)
 packages/shared     Integer accounting, allocation, formatting
 packages/config     Environment validation, prelaunch/live readiness
@@ -34,7 +39,7 @@ so the site deploys as one Vercel project.
 pnpm install
 pnpm test          # 30 tests
 anchor build --no-idl   # then: cargo-build-sbf --manifest-path tests/programs/mock-pump/Cargo.toml
-cargo test -p hive-vault # 7 on-chain tests in LiteSVM + 4 unit tests
+cargo test -p hive-vault # 28 on-chain tests in LiteSVM + 7 unit tests
 pnpm dev           # site at http://localhost:3000, prelaunch mode by default
 ```
 

@@ -1,3 +1,4 @@
+import { feeWallet } from "@hive/config";
 import Link from "next/link";
 import { explorerAccount, shortAddress } from "@hive/shared";
 import { cluster, env, isLive } from "@/lib/env";
@@ -56,12 +57,11 @@ export function Footer() {
 
         <dl className="grid content-start gap-3 text-sm">
           <Address label="$HIVE mint" value={env.NEXT_PUBLIC_HIVE_MINT} />
-          <Address label="Vault program" value={env.NEXT_PUBLIC_HIVE_PROGRAM_ID} />
-          <Address label="Treasury vault" value={env.NEXT_PUBLIC_TREASURY_PDA} />
+          <Address label="Fee wallet (dev wallet)" value={feeWallet(env)} />
         </dl>
       </div>
       <div className="shell rule py-6 text-xs leading-relaxed text-[#857d70]">
-        Hive is experimental software. The vault program has not been audited. Tokens launched here can lose all value. Nothing on this site is financial advice.
+        Hive is experimental software. Fees go to the dev wallet, not a program; buybacks and burns are done by hand from it, and nothing has been audited. Tokens launched here can lose all value. Nothing on this site is financial advice.
       </div>
     </footer>
   );

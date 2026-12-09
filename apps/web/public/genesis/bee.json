@@ -1,9 +1,10 @@
 {
   "name": "Bee",
   "symbol": "BEE",
-  "description": "PLACEHOLDER metadata for $BEE, launched together with $HIVE on Hive. Replace before mainnet.",
-  "image": "https://hive-launchpad.vercel.app/genesis/bee.svg",
+  "description": "Bee ($BEE) is one of the two genesis coins of the Hive launchpad, launched on day one and paired with $HIVE. Every trade feeds the hive.",
+  "image": "https://hivelaunch.fun/genesis/bee.png",
   "showName": true,
-  "createdOn": "https://hive-launchpad.vercel.app",
-  "website": "https://hive-launchpad.vercel.app"
+  "createdOn": "https://hivelaunch.fun",
+  "website": "https://hivelaunch.fun",
+  "twitter": "https://x.com/JustPixelz"
 }

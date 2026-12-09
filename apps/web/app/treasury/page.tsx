@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { feeWallet } from "@hive/config";
 import { ACTIVITY_LABEL, type ActivityKind } from "@hive/shared";
 import { CopyAddress } from "@/components/CopyAddress";
 import { SplitBar } from "@/components/SplitBar";
 import { Empty, Figures, LoadError, PageHeader, Section, TxLink } from "@/components/ui";
-import { getTreasuryTotals, getVaultLamports, listActivity } from "@/lib/data";
+import { getTreasuryTotals, listActivity } from "@/lib/data";
 import { env, isLive, PROTOCOL } from "@/lib/env";
 import { assetLabel, big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
 
@@ -21,7 +22,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 const NotYet = () => <span className="text-muted">Not deployed yet</span>;
 
 export default async function Treasury() {
-  const [totals, vault, activity] = await Promise.all([getTreasuryTotals(), getVaultLamports(), listActivity({ limit: 50 })]);
+  const [totals, vault, activity] = await Promise.all([getTreasuryTotals(), Promise.resolve(null), listActivity({ limit: 50 })]);
   const t = totals.state === "ok" ? totals.data : null;
   const rows = activity.state === "ok" ? activity.data : [];
   const unavailable = totals.state === "error";
@@ -29,11 +30,10 @@ export default async function Treasury() {
 
   return (
     <>
-      <PageHeader title="Treasury" lede="A vault owned by the hive-vault program. SOL enters as creator fees and leaves only to buy tokens that are then burned. There is no instruction that withdraws." />
+      <PageHeader title="Treasury" lede="Creator fees go to the Hive dev wallet. The dev buys back and burns from it by hand, signing each transaction himself. This is trust-based: the wallet is a normal wallet, and nothing on-chain forces the burns." />
       <div className="shell">
         <Figures
           items={[
-            { label: "Vault balance (SOL)", value: vault === null ? (isLive ? "Unavailable" : sol(0n)) : sol(vault) },
             { label: "Lifetime fees collected", value: v(t?.fees) },
             { label: "Lifetime buyback spend", value: v(t?.spent) },
             { label: "Spent on $HIVE", value: v(t?.main) },
@@ -41,8 +41,8 @@ export default async function Treasury() {
           ]}
         />
         <p className="mt-3 max-w-[70ch] text-sm leading-relaxed text-muted">
-          The vault can also hold $HIVE: the {PROTOCOL.treasuryFeeSharePct}% fee share from tokens launched on Hive is paid in $HIVE, because that is what those tokens trade in. It follows the same split, with the $HIVE half burned directly.
-          Fees waiting in Pump&apos;s creator vault are swept at the start of each cycle and are not counted until they arrive.
+          The wallet can also hold $HIVE: the {PROTOCOL.treasuryFeeSharePct}% fee share from tokens launched on Hive is paid in $HIVE, because that is what those tokens trade in. It follows the same split, with the $HIVE half burned directly.
+          Fees waiting in Pump&apos;s creator vault are claimed when the dev runs a burn. The wallet is also the dev&apos;s own wallet, so its balance is not shown as a treasury figure.
         </p>
       </div>
 
@@ -50,12 +50,9 @@ export default async function Treasury() {
 
       <Section title="Accounts and roles">
         <dl className="border-t border-[#ddd2c0]">
-          <Row label="Treasury vault (holds SOL)">{env.NEXT_PUBLIC_TREASURY_PDA ? <CopyAddress value={env.NEXT_PUBLIC_TREASURY_PDA} full /> : <NotYet />}</Row>
-          <Row label="Owning program">{env.NEXT_PUBLIC_HIVE_PROGRAM_ID ? <CopyAddress value={env.NEXT_PUBLIC_HIVE_PROGRAM_ID} full /> : <NotYet />}</Row>
+          <Row label="Fee wallet (dev wallet)">{feeWallet(env) ? <CopyAddress value={feeWallet(env)!} full /> : <NotYet />}</Row>
           <Row label="$HIVE mint">{env.NEXT_PUBLIC_HIVE_MINT ? <CopyAddress value={env.NEXT_PUBLIC_HIVE_MINT} full /> : <span className="text-muted">Not launched yet</span>}</Row>
-          <Row label="Keeper">Can commit targets, buy committed targets through Pump or PumpSwap, and burn. Cannot withdraw or change config.</Row>
-          <Row label="Guardian">Can pause instantly. Cannot unpause or move funds.</Row>
-          <Row label="Admin">Can propose config changes, which wait {PROTOCOL.timelockHours} hours or more before they apply, and can unpause. Cannot withdraw.</Row>
+          <Row label="Buyback and burn">Done by the dev from the fee wallet in his own browser wallet: claim the Pump creator fees, then buy $HIVE and the top paired tokens through Pump or PumpSwap and burn what was bought. No bot holds a key. Nothing on-chain enforces it.</Row>
         </dl>
       </Section>
 

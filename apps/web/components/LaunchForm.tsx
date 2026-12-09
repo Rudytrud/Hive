@@ -1,4 +1,5 @@
 "use client";
+import { feeWallet } from "@hive/config";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
@@ -98,7 +99,8 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
       return;
     }
     if (!publicKey || !signAllTransactions) return setFailure("Connect a wallet that can sign transactions first.");
-    if (!env.NEXT_PUBLIC_HIVE_MINT || !env.NEXT_PUBLIC_TREASURY_PDA) return;
+    const treasury = feeWallet(env);
+    if (!env.NEXT_PUBLIC_HIVE_MINT || !treasury) return;
 
     busy.current = true;
     try {
@@ -116,7 +118,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
         connection,
         creator: publicKey,
         hiveMint: new PublicKey(env.NEXT_PUBLIC_HIVE_MINT),
-        treasury: new PublicKey(env.NEXT_PUBLIC_TREASURY_PDA),
+        treasury: new PublicKey(treasury),
         treasuryShareBps: env.NEXT_PUBLIC_TREASURY_FEE_SHARE_BPS,
         name: values.name.trim(),
         symbol: values.symbol.trim(),

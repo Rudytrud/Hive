@@ -136,7 +136,7 @@ fn params(keeper: Pubkey, guardian: Pubkey) -> Params {
         guardian,
         hive_bps: 5_000,
         max_targets: 3,
-        empty_slot_to_hive: false,
+        reserved: 0,
         max_spend_per_cycle: 10 * SOL,
         min_vault_lamports: SOL / 10,
         min_cycle_interval: 60,
@@ -721,8 +721,8 @@ fn full_cycle_buys_burns_and_closes() {
     let cy = env.cycle(0);
     let rent0 = env.svm.minimum_balance_for_rent_exemption(0);
     assert_eq!(cy.budget, 4 * SOL - rent0);
-    // 50% to $HIVE; the other 50% in three equal slots; the unused third slot stays in the vault.
-    let slot = (cy.budget - cy.budget / 2) / 3;
+    // 50% to $HIVE; the other 50% split evenly between the two committed coins (25% each).
+    let slot = (cy.budget - cy.budget / 2) / 2;
     assert_eq!(cy.slot_sol_budget, slot);
     assert_eq!(cy.target_count, 2);
 
@@ -869,8 +869,11 @@ fn only_hive_paired_committed_targets_can_be_bought() {
     expect_err(env.commit(&admin, &kids[..1]), HiveError::Unauthorized);
 
     env.commit(&k, &kids[..1]).unwrap();
+    // One committed coin gets the whole ecosystem half; spend a third of it (the old one-slot size) here.
     let slot = env.cycle(0).slot_sol_budget;
-    env.buy_hive(0, 0, slot, slot, 1_000, PUMP_BUY, PUMP)
+    assert_eq!(slot, (env.cycle(0).budget - env.cycle(0).budget / 2));
+    let amount = slot / 3;
+    env.buy_hive(0, 0, amount, amount, 1_000, PUMP_BUY, PUMP)
         .unwrap();
     // A coin that was not committed cannot be bought, even with valid accounts.
     expect_err(
@@ -1085,9 +1088,9 @@ fn keeper_byte_offsets_match_the_account_layout() {
     field!(c, "Config.params.max_targets", 235, params.max_targets);
     field!(
         c,
-        "Config.params.empty_slot_to_hive",
+        "Config.params.reserved",
         236,
-        params.empty_slot_to_hive
+        params.reserved
     );
     field!(
         c,

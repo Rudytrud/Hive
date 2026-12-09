@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ALLOCATION } from "@hive/shared";
+import { allocate, DEFAULT_ALLOCATION } from "@hive/shared";
 import { DEFAULT_RANKING_CONFIG, type RankingConfig, type RankingResult, type Snapshot } from "@hive/ranking";
 import { runStep, tick, withFailover, type ChainClient, type CycleView, type OnSigned, type Deps, type Execution, type Store, type TxStatus, type VaultView } from "@hive/keeper";
 
@@ -106,11 +106,12 @@ class FakeChain implements ChainClient {
       if (this.vaultState.openCycleId !== null) throw new Error("CycleOpen");
       const id = this.vaultState.nextCycleId;
       const budget = this.vaultState.availableLamports;
+      const split = allocate(budget, targets.length); // same rule as the vault program's split()
       this.cycles.set(id, {
         id,
         targets,
-        mainSolBudget: budget / 2n,
-        slotSolBudget: budget / 2n / 3n,
+        mainSolBudget: split.hive,
+        slotSolBudget: split.targets[0] ?? 0n,
         solSpentMain: 0n,
         solSpentTarget: [0n, 0n, 0n],
         hiveToBurn: 0n,
@@ -227,6 +228,24 @@ describe("keeper cycle", () => {
     expect(c.childBurned).toEqual(c.childBought);
     expect(store.states.at(-1)).toBe("accumulating");
     expect(store.snaps.get(0)!.result.snapshotHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("with only two qualifying coins each gets 25% and $HIVE 50%: nothing is left unspent", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    const out = await tick({ ...deps(chain, store), buildSnapshot: async () => snapshot(["A", "B"]) });
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["B", "A"] });
+    const c = chain.cycles.get(0)!;
+    expect(c.solSpentMain).toBe(3_000n);
+    expect(c.solSpentTarget).toEqual([1_500n, 1_500n, 0n]);
+  });
+
+  it("with one qualifying coin it gets the whole ecosystem half", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    const out = await tick({ ...deps(chain, store), buildSnapshot: async () => snapshot(["A"]) });
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["A"] });
+    expect(chain.cycles.get(0)!.solSpentTarget).toEqual([3_000n, 0n, 0n]);
   });
 
   it("waits when the vault is under the minimum or the interval has not passed", async () => {

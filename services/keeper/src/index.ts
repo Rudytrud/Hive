@@ -316,8 +316,10 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     await store.setCycleState(id, "buying");
 
     // Budgets come from the chain, never recomputed here. The local allocation is a cross-check only.
-    const expected = allocate(cy.mainSolBudget + cy.slotSolBudget * 3n, cy.targets.length, config.allocation);
-    if (expected.hive < cy.mainSolBudget) log("allocation.mismatch", { cycleId: id });
+    if (cy.targets.length > 0) {
+      const expected = allocate(cy.mainSolBudget + cy.slotSolBudget * BigInt(cy.targets.length), cy.targets.length, config.allocation);
+      if (expected.hive !== cy.mainSolBudget || expected.targets[0] !== cy.slotSolBudget) log("allocation.mismatch", { cycleId: id });
+    }
 
     // A $HIVE buy that keeps failing (e.g. $HIVE graduated to PumpSwap, which the keeper cannot trade yet)
     // must not wedge the cycle: its SOL simply stays in the vault, and burns and finalize still run.

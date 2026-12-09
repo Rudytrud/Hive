@@ -18,7 +18,12 @@ export const pairedTokenSchema = z.object({
   name: z.string().trim().min(1).max(32),
   symbol: z.string().trim().min(1).max(10).regex(/^[A-Za-z0-9]+$/, "letters and digits only"),
   uri,
-  /** Whole $HIVE spent on the creator's first buy, inside the create transaction. "0" = no dev buy. */
+  /**
+   * Dev buy worth this many SOL (mainnet: "0.5"): one atomic Pump multi-hop swap SOL -> $HIVE -> this coin, so exactly the
+   * $HIVE bought with that SOL is spent on the coin, nothing left over, nothing held in between. "0" = none.
+   */
+  devBuySol: amount(9).default("0"),
+  /** Alternative: dev buy paid with $HIVE the wallet already holds, in whole $HIVE. "0" = none. Not together with devBuySol. */
   devBuyHive: amount(6).default("0"),
   /** Share of this coin's creator fees routed to the Hive vault, in basis points. */
   treasuryShareBps: z.number().int().min(0).max(10_000).default(2000),
@@ -53,6 +58,7 @@ export const genesisConfigSchema = z
       const key = t.symbol.toUpperCase();
       if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: `duplicate ticker ${t.symbol}` });
       seen.add(key);
+      if (Number(t.devBuySol) > 0 && Number(t.devBuyHive) > 0) ctx.addIssue({ code: "custom", path: ["pairedTokens", i], message: "set devBuySol or devBuyHive, not both" });
       if (key === "HIVE") ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: "a paired token cannot reuse the $HIVE ticker" });
     });
   });
@@ -86,6 +92,9 @@ export function hiveNeededForDevBuys(cfg: GenesisConfig, slippagePct = 3): bigin
 
 /** Fee-share recipients for a paired coin; a 0 bps holder is dropped (Pump rejects zero shares). */
 export function pairedShareholders<T>(creator: T, treasury: T, treasuryShareBps: number): { address: T; shareBps: number }[] {
+  // Fee wallet = launch wallet (mainnet: both 73ko): one shareholder with 100%. The sharing config is still set, so each
+  // coin's fees are distributed per mint and /admin/burn can count exactly 20% of each coin's fees (and 100% of $HIVE's).
+  if (String(creator) === String(treasury)) return [{ address: creator, shareBps: 10_000 }];
   return [
     { address: creator, shareBps: 10_000 - treasuryShareBps },
     { address: treasury, shareBps: treasuryShareBps },

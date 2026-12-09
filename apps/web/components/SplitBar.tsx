@@ -1,11 +1,11 @@
 import { PROTOCOL } from "@/lib/env";
 
-/** The allocation rule as a single bar: half to $HIVE, the other half in three equal slots. */
+/** The allocation rule as a single bar: half to $HIVE, the other half split evenly across the selected tokens (up to three). */
 export function SplitBar() {
   const slot = (PROTOCOL.ecosystemSharePct / PROTOCOL.targets).toFixed(2).replace(/\.?0+$/, "");
   return (
     <figure>
-      <div className="splitbar flex h-16 w-full gap-1.5" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the top ${PROTOCOL.targets} paired tokens`}>
+      <div className="splitbar flex h-16 w-full gap-1.5" role="img" aria-label={`${PROTOCOL.hiveSharePct}% buys and burns $HIVE; ${PROTOCOL.ecosystemSharePct}% is split equally across the selected paired tokens (up to ${PROTOCOL.targets})`}>
         <div className="flex items-center rounded-l-full rounded-r-xl px-7 text-base font-semibold text-ink" style={{ width: `${PROTOCOL.hiveSharePct}%`, background: "linear-gradient(180deg,#fbd062,#f5b82e)" }}>
           $HIVE {PROTOCOL.hiveSharePct}%
         </div>
@@ -17,8 +17,8 @@ export function SplitBar() {
         ))}
       </div>
       <figcaption className="mt-3 max-w-[68ch] text-sm leading-relaxed text-muted">
-        Each cycle spends what the vault holds above rent, up to the per-cycle cap. Half buys $HIVE. The other half is three equal slots, one per selected token ({slot}% each).
-        A slot with no eligible token is not spent: it stays in the vault for the next cycle. Rounding dust goes to $HIVE.
+        Each burn spends the amount the dev chooses (suggested: all of $HIVE's creator fees plus the treasury share of every other coin's). Half buys $HIVE. The other half is split evenly across the selected tokens: {slot}% each with three,
+        {PROTOCOL.ecosystemSharePct / 2}% each with two, all {PROTOCOL.ecosystemSharePct}% with one. With no eligible token that half is not spent. Rounding dust goes to $HIVE.
       </figcaption>
     </figure>
   );

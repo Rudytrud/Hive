@@ -1,8 +1,8 @@
 /**
- * READ-ONLY. Reports whether $HIVE's Pump.fun fee sharing already sends 100% of its creator fees to the Hive vault PDA,
+ * READ-ONLY. Reports whether $HIVE's Pump.fun fee sharing already sends 100% of its creator fees to the Hive fee wallet,
  * who controls it, and whether that is the expected creator wallet. Signs and sends nothing. Any cluster.
  *
- *   SOLANA_RPC_URL=... HIVE_MINT=... NEXT_PUBLIC_HIVE_PROGRAM_ID=... [EXPECTED_CREATOR=<wallet>] pnpm exec tsx scripts/hive-fee-status.ts
+ *   SOLANA_RPC_URL=... HIVE_MINT=... HIVE_FEE_WALLET=... [EXPECTED_CREATOR=<wallet>] pnpm exec tsx scripts/hive-fee-status.ts
  * EXPECTED_CREATOR defaults to hive.creator for the RPC's network from config/genesis-paired-tokens.json.
  */
 import { readFileSync } from "node:fs";
@@ -21,9 +21,9 @@ async function main() {
   const net = networkOf(await connection.getGenesisHash());
   const config = parseGenesisConfig(JSON.parse(readFileSync(process.env.GENESIS_CONFIG ?? resolve(here, "../../../config/genesis-paired-tokens.json"), "utf8")));
   const hive = new PublicKey(process.env.HIVE_MINT ?? config.hive.mint ?? need("HIVE_MINT"));
-  const vault = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], new PublicKey(need("NEXT_PUBLIC_HIVE_PROGRAM_ID")))[0];
+  const vault = new PublicKey(process.env.HIVE_FEE_WALLET ?? need("NEXT_PUBLIC_HIVE_FEE_WALLET")); // the fee wallet
   const expected = process.env.EXPECTED_CREATOR ?? (net ? config.hive.creator[net] : undefined);
-  console.log(`network ${net ?? "unknown"}  $HIVE ${hive.toBase58()}  vault ${vault.toBase58()}  expected creator ${expected ?? "(none)"}`);
+  console.log(`network ${net ?? "unknown"}  $HIVE ${hive.toBase58()}  fee wallet ${vault.toBase58()}  expected creator ${expected ?? "(none)"}`);
   const info = await checkHiveMint(connection, hive);
   console.log(`mint check: ok (${info.stage}, token program ${info.tokenProgram}, curve creator ${info.curveCreator})`);
   const st = await hiveFeeStatus(connection, hive, vault, expected ? new PublicKey(expected) : undefined);

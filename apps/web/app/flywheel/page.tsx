@@ -28,17 +28,14 @@ export default async function Flywheel() {
         <div>
           <Figures
             items={[
-              { label: "Vault balance", value: vault === null ? (isLive ? "Unavailable" : sol(0n)) : sol(vault) },
-              { label: "Eligible tokens", value: String(eligible.length) },
+                            { label: "Eligible tokens", value: String(eligible.length) },
               { label: "Cycles completed", value: String(done.length) },
             ]}
           />
           <h2 className="mt-8 text-base font-semibold">{isLive ? "What starts the next cycle" : "What has to happen before the first cycle"}</h2>
           {isLive ? (
             <ul className="mt-3 grid gap-2 text-[0.9375rem] leading-relaxed text-muted">
-              <li>The vault holds at least the minimum balance set in the on-chain config.</li>
-              <li>The minimum time since the last cycle has passed.</li>
-              <li>The protocol is not paused and no cycle is already open.</li>
+              <li>The dev runs a buyback and burn from the fee wallet (by hand, on the burn page).</li>
             </ul>
           ) : (
             <ul className="mt-3 grid gap-2 text-[0.9375rem] leading-relaxed text-muted">

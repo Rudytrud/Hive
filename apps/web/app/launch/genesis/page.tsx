@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
+import { feeWallet } from "@hive/config";
 import { GenesisLaunch } from "@/components/GenesisLaunch";
 import { PageHeader } from "@/components/ui";
 import { env } from "@/lib/env";
@@ -17,14 +18,11 @@ export const metadata: Metadata = { title: "Genesis launch", robots: { index: fa
 export default function GenesisPage() {
   if (process.env.NEXT_PUBLIC_GENESIS_UI !== "true") notFound();
   const config = parseGenesisConfig(raw);
-  // The fee destination must be the vault PDA of the program we deployed, not just any valid address.
-  let vaultProblem: string | null = null;
-  try {
-    const derived = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], new PublicKey(env.NEXT_PUBLIC_HIVE_PROGRAM_ID!))[0].toBase58();
-    if (derived !== env.NEXT_PUBLIC_TREASURY_PDA) vaultProblem = `NEXT_PUBLIC_TREASURY_PDA (${env.NEXT_PUBLIC_TREASURY_PDA ?? "unset"}) is not the vault PDA of program ${env.NEXT_PUBLIC_HIVE_PROGRAM_ID} (${derived}).`;
-  } catch {
-    vaultProblem = "NEXT_PUBLIC_HIVE_PROGRAM_ID is not set or invalid, so the vault address cannot be verified.";
-  }
+  // The fee destination: NEXT_PUBLIC_HIVE_FEE_WALLET, else the mainnet dev wallet 73ko... (normally the launch wallet).
+  const wallet = feeWallet(env) ?? null;
+  let feeWalletProblem: string | null = null;
+  if (!wallet) feeWalletProblem = "NEXT_PUBLIC_HIVE_FEE_WALLET is not set, so there is nowhere to send the fees.";
+  else if (!PublicKey.isOnCurve(new PublicKey(wallet).toBytes())) feeWalletProblem = `The fee wallet ${wallet} is a program address (PDA), not a wallet: its fees could never be spent.`;
   return (
     <>
       <PageHeader title="Genesis launch" lede="Launch the paired coins in the existing $HIVE, from your own wallet." />
@@ -33,8 +31,8 @@ export default function GenesisPage() {
           config={config}
           network={env.NEXT_PUBLIC_SOLANA_NETWORK}
           hiveMintFixed={env.NEXT_PUBLIC_HIVE_MINT ?? config.hive.mint ?? null}
-          vault={env.NEXT_PUBLIC_TREASURY_PDA ?? null}
-          vaultProblem={vaultProblem}
+          feeWallet={wallet}
+          feeWalletProblem={feeWalletProblem}
           appUrl={env.NEXT_PUBLIC_APP_URL ?? null}
         />
       </div>

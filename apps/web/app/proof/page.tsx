@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { feeWallet } from "@hive/config";
 import Link from "next/link";
 import { DEFAULT_RANKING_CONFIG, REASON_TEXT, STRATEGY_ID } from "@hive/ranking";
 import { CopyAddress } from "@/components/CopyAddress";
@@ -34,29 +35,26 @@ export default function Proof() {
 
         <Block id="addresses" title="Addresses">
           <dl className="grid gap-3">
-            <div><dt className="text-sm text-muted">hive-vault program</dt><dd><Addr v={env.NEXT_PUBLIC_HIVE_PROGRAM_ID} missing="Not deployed yet" /></dd></div>
-            <div><dt className="text-sm text-muted">Treasury vault, PDA seed <code>sol_vault</code></dt><dd><Addr v={env.NEXT_PUBLIC_TREASURY_PDA} missing="Not deployed yet" /></dd></div>
+            <div><dt className="text-sm text-muted">Fee wallet (dev wallet)</dt><dd><Addr v={feeWallet(env)} missing="Not set yet" /></dd></div>
             <div><dt className="text-sm text-muted">$HIVE mint</dt><dd><Addr v={env.NEXT_PUBLIC_HIVE_MINT} missing="Not launched yet" /></dd></div>
           </dl>
-          <p>Other accounts are derived from the program ID: config (seed <code>config</code>), a pending config change (seed <code>pending_config</code>, exists only during a timelock) and one account per cycle (seed <code>cycle</code> plus the cycle number).</p>
-          <p>Source: {gh ? <a href={gh} target="_blank" rel="noreferrer">the Hive repository</a> : "the repository link is not published yet"}, under <code>programs/hive-vault</code> and <code>services/ranking</code>.</p>
+          <p>Hive does not run its own on-chain program. Creator fees go to the fee wallet through Pump.fun&apos;s own fee sharing ($HIVE: 100%; tokens launched here: {PROTOCOL.treasuryFeeSharePct}%), and the dev buys back and burns from that wallet by hand, signing in his own wallet. No bot holds a key.</p>
+          <p>Source: {gh ? <a href={gh} target="_blank" rel="noreferrer">the Hive repository</a> : "the repository link is not published yet"}, under <code>apps/web/lib/burn.ts</code> (the burn transactions) and <code>services/ranking</code> (the top 3). <code>programs/hive-vault</code> is an on-chain version that is not deployed.</p>
         </Block>
 
         <Block id="permissions" title="Permissions">
           <ul>
-            <li><strong>Nobody</strong> can withdraw. The program has no instruction that sends vault SOL or tokens to a wallet.</li>
-            <li><strong>Keeper</strong> can open a cycle by committing targets, buy $HIVE and the committed targets through the Pump and PumpSwap programs only, and burn. Each buy is checked on-chain: the instruction must be an allowed buy, spend must stay inside the cycle budget, and the vault&apos;s token balance must rise by at least the stated minimum.</li>
-            <li><strong>Guardian</strong> can pause. <strong>Admin</strong> can pause, unpause, and propose config changes.</li>
-            <li><strong>Config changes</strong> wait at least {PROTOCOL.timelockHours} hours between <code>propose_config</code> and <code>apply_config</code>, and cannot apply while a cycle is open.</li>
-            <li><strong>Burns and finalizing are permissionless.</strong> If the keeper stops, anyone can burn what the vault bought and close the cycle.</li>
-            <li><strong>Upgrade authority</strong> is the largest remaining trust: whoever holds it can replace the program. It will be listed here at deployment and is meant to be a multisig.</li>
+            <li><strong>Trust-based.</strong> The fee wallet is a normal wallet. Whoever holds its key could move what it holds; no program prevents it. It is the dev&apos;s own wallet, so it also holds his own funds.</li>
+            <li><strong>The burn page</strong> builds only Pump creator-fee distributions, Pump/PumpSwap buys with a minimum out, and burns of what was bought. The dev approves them in his wallet; the suggested amount is 100% of $HIVE&apos;s creator fees plus {PROTOCOL.treasuryFeeSharePct}% of every other coin&apos;s, and he can change it.</li>
+            <li><strong>Fee splits are permanent.</strong> Pump.fun&apos;s fee-sharing admin is revoked when the splits are set, so nobody can redirect them later.</li>
+            <li><strong>Everything is on-chain.</strong> Every fee claim, buy and burn is an ordinary transaction from the fee wallet.</li>
           </ul>
         </Block>
 
         <Block id="allocation" title="Allocation"><SplitBar /></Block>
 
         <Block id="eligibility" title="Eligibility">
-          <p>Checked on-chain when targets are committed, by reading the token&apos;s Pump bonding-curve account:</p>
+          <p>Checked by the burn page before each burn, from the token&apos;s Pump bonding-curve account and the index:</p>
           <ul>
             <li>Its quote mint is $HIVE.</li>
             <li>Its depth is 1, meaning it is paired directly to $HIVE.</li>
@@ -83,31 +81,31 @@ export default function Proof() {
 
         <Block id="cycles" title="Cycles">
           <ul>
-            <li>A cycle can open when the vault holds the configured minimum, the minimum interval has passed, the protocol is not paused, and no cycle is open.</li>
-            <li>Opening a cycle writes the snapshot hash, the selected mints and the budgets to the cycle account. Buys for any other mint are rejected.</li>
-            <li>A cycle closes only when everything it bought has been burned.</li>
+            <li>A burn happens when the dev runs one. He picks the amount; a SOL reserve is always left in the wallet.</li>
+            <li>The page shows the ranking (and its snapshot hash) before he signs. Only the selected tokens are bought.</li>
+            <li>Each buy is burned in the same transaction (its guaranteed minimum); the page then offers to burn the slippage margin too.</li>
           </ul>
         </Block>
 
         <Block id="verify" title="Verify a cycle">
           <ol className="[&>li]:list-decimal">
             <li>Open a finished cycle on the <Link href="/flywheel">Flywheel</Link> page and download its snapshot JSON.</li>
-            <li>Compute its SHA-256. It must equal <code>snapshot_hash</code> in the on-chain cycle account.</li>
-            <li>Run <code>rank(snapshot, config)</code> from <code>services/ranking</code>. The targets it returns must equal the mints stored in the cycle account.</li>
+            <li>Compute its SHA-256. It must equal the snapshot hash the burn page showed.</li>
+            <li>Run <code>rank(snapshot, config)</code> from <code>services/ranking</code>. The targets it returns must equal the tokens that were bought and burned.</li>
             <li>Follow the cycle&apos;s buy and burn transactions on Solscan. Every token bought must appear in a burn.</li>
           </ol>
           <p className="text-muted">No cycle has finished yet, so there is nothing to download.</p>
         </Block>
 
         <Block id="audit" title="Audit status">
-          <p><strong>Not audited.</strong> The vault program has unit tests for its allocation math and parameter checks, and the keeper and ranking engine have automated tests. The program&apos;s on-chain instructions have not been run against the live Pump programs. An independent review is required before the vault holds meaningful funds.</p>
+          <p><strong>Not audited.</strong> The burn transactions and ranking engine have automated tests and were run against Pump.fun on devnet. There is no on-chain program enforcing the rules; burns depend on the dev doing them.</p>
         </Block>
 
         <Block id="limits" title="Known limits">
           <ul>
-            <li>Slippage limits on buys are supplied by the keeper. A compromised keeper could accept poor prices, bounded by the per-cycle spend cap. It could not take funds.</li>
-            <li>Ranking relies on an off-chain index of trades. The committed snapshot makes the result checkable after the fact, not trustless in advance.</li>
-            <li>A token&apos;s creator can change its own fee split after launch, so the {PROTOCOL.treasuryFeeSharePct}% share from tokens launched here is not guaranteed forever.</li>
+            <li>Fees sit in the dev wallet until he burns. How much is burned and when is his decision; the transactions show what he did.</li>
+            <li>Ranking relies on an off-chain index of trades. The published snapshot makes the result checkable after the fact, not trustless in advance.</li>
+            <li>The {PROTOCOL.treasuryFeeSharePct}% share is set with Pump.fun&apos;s fee sharing at launch and its admin is revoked, so it cannot be changed afterwards.</li>
             <li>Tokens paired to $HIVE cannot themselves be used as a pair for other tokens. Pump limits pairing to one level.</li>
           </ul>
         </Block>

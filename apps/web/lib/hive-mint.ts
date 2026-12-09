@@ -4,7 +4,7 @@ import { PublicKey, type Connection, type TransactionInstruction } from "@solana
 
 /**
  * Read-only checks on $HIVE, which Pip launches OUTSIDE Hive (Proxima on Pump.fun, SOL-paired, from his own wallet),
- * plus the instructions that point its creator fees at the Hive vault. Nothing in this file signs or sends.
+ * plus the instructions that point its creator fees at the Hive fee wallet. Nothing in this file signs or sends.
  */
 export class HiveMintError extends Error {}
 
@@ -17,7 +17,7 @@ export interface HiveMintInfo {
   tokenProgram: string;
 }
 
-/** Same unsafe-mint rules as the vault program's validate_mint(): none of these may be on $HIVE. */
+/** Unsafe-mint rules (same as the undeployed vault program's validate_mint()): none of these may be on $HIVE. */
 const UNSAFE: ExtensionType[] = [ExtensionType.PermanentDelegate, ExtensionType.TransferHook, ExtensionType.TransferFeeConfig, ExtensionType.NonTransferable, ExtensionType.DefaultAccountState];
 
 /**
@@ -32,14 +32,14 @@ export async function checkHiveMint(connection: Connection, hiveMint: PublicKey)
   const curve = PUMP_SDK.decodeBondingCurve(curveInfo);
   if (!curve.quoteMint.equals(PublicKey.default)) throw new HiveMintError("$HIVE must be quoted in SOL (a normal Pump.fun coin). This coin is quoted in another token.");
   if (curve.isMayhemMode) throw new HiveMintError("$HIVE is in Mayhem Mode. Pump rejects Mayhem coins as a quote token, so BEE and HONEY could not be launched. Relaunch $HIVE with Mayhem Mode off.");
-  if (curve.isCashbackCoin) throw new HiveMintError("$HIVE has Trader Cashback on. The keeper cannot buy a cashback coin on PumpSwap after it graduates, so the flywheel would stop buying $HIVE. Relaunch $HIVE with Trader Cashback off.");
+  if (curve.isCashbackCoin) throw new HiveMintError("$HIVE has Trader Cashback on. A cashback coin cannot be bought through Pump's multi-hop swap after it graduates, so buybacks of $HIVE would stop. Relaunch $HIVE with Trader Cashback off.");
 
   const mintInfo = await connection.getAccountInfo(hiveMint, "confirmed");
   if (!mintInfo || (!mintInfo.owner.equals(TOKEN_2022_PROGRAM_ID) && !mintInfo.owner.equals(TOKEN_PROGRAM_ID))) throw new HiveMintError("$HIVE's mint account is not an SPL token mint.");
   const mint = await getMint(connection, hiveMint, "confirmed", mintInfo.owner);
-  if (mint.freezeAuthority) throw new HiveMintError("$HIVE has a freeze authority; the vault program refuses such a mint.");
+  if (mint.freezeAuthority) throw new HiveMintError("$HIVE has a freeze authority; a frozen fee-wallet account could never burn.");
   const bad = getExtensionTypes(mint.tlvData).filter((e) => UNSAFE.includes(e));
-  if (bad.length) throw new HiveMintError(`$HIVE has token extensions the vault refuses (${bad.map((e) => ExtensionType[e]).join(", ")}).`);
+  if (bad.length) throw new HiveMintError(`$HIVE has token extensions Hive refuses (${bad.map((e) => ExtensionType[e]).join(", ")}).`);
 
   // The SDK's own gate: depth, mayhem, and (for a graduated coin) that its canonical PumpSwap pool exists and is readable.
   const sdk = new OnlinePumpSdk(connection);
@@ -52,7 +52,7 @@ export async function checkHiveMint(connection: Connection, hiveMint: PublicKey)
 }
 
 export interface HiveFeeStatus {
-  /** match: 100% to the vault and the curve pays through the sharing config. absent: no sharing config yet. mismatch: exists but wrong. */
+  /** match: 100% to the fee wallet (`vault` field) and the curve pays through the sharing config. absent: no sharing config yet. mismatch: exists but wrong. */
   state: "match" | "absent" | "mismatch";
   vault: string;
   curveCreator: string;
@@ -65,7 +65,7 @@ export interface HiveFeeStatus {
   detail: string;
 }
 
-/** Read-only: does $HIVE's Pump fee sharing already send 100% to the vault PDA, and who controls it? */
+/** Read-only: does $HIVE's Pump fee sharing already send 100% to the fee wallet (`vault` argument), and who controls it? */
 export async function hiveFeeStatus(connection: Connection, hiveMint: PublicKey, vault: PublicKey, expectedCreator?: PublicKey): Promise<HiveFeeStatus> {
   const [curveInfo, cfgInfo] = await connection.getMultipleAccountsInfo([bondingCurvePda(hiveMint), feeSharingConfigPda(hiveMint)], "confirmed");
   if (!curveInfo || !curveInfo.owner.equals(PUMP_PROGRAM_ID)) throw new HiveMintError("No Pump.fun bonding curve for this mint on this cluster.");
@@ -73,7 +73,7 @@ export async function hiveFeeStatus(connection: Connection, hiveMint: PublicKey,
   const base = { vault: vault.toBase58(), curveCreator: curve.creator.toBase58() };
   if (!cfgInfo) {
     const who = expectedCreator ? ` Expected creator ${expectedCreator.toBase58()}${curve.creator.equals(expectedCreator) ? " is the curve's creator, as it should be" : `, but the curve's creator is ${base.curveCreator}`}.` : "";
-    return { ...base, state: "absent", admin: null, adminRevoked: false, shareholders: [], adminIsExpectedCreator: null, detail: `No fee-sharing config: $HIVE's creator fees still go to ${base.curveCreator}, not to the vault.${who}` };
+    return { ...base, state: "absent", admin: null, adminRevoked: false, shareholders: [], adminIsExpectedCreator: null, detail: `No fee-sharing config: $HIVE's creator fees still go to ${base.curveCreator}, not to the fee wallet.${who}` };
   }
   const cfg = PUMP_SDK.decodeSharingConfig(cfgInfo);
   const shareholders = cfg.shareholders.map((s) => ({ address: s.address.toBase58(), shareBps: s.shareBps }));
@@ -83,21 +83,21 @@ export async function hiveFeeStatus(connection: Connection, hiveMint: PublicKey,
   const adminIsExpectedCreator = expectedCreator ? cfg.admin.equals(expectedCreator) : null;
   const state = exact && live ? "match" : "mismatch";
   const detail = exact && live
-    ? `OK: 100% of $HIVE's creator fees go to the vault ${vault.toBase58()}. Sharing admin: ${admin}${adminIsExpectedCreator === true ? " (the expected creator wallet)" : adminIsExpectedCreator === false ? " (NOT the expected creator wallet!)" : ""}${cfg.adminRevoked ? " (admin revoked: the split is permanent)" : ""}.`
+    ? `OK: 100% of $HIVE's creator fees go to the fee wallet ${vault.toBase58()}. Sharing admin: ${admin}${adminIsExpectedCreator === true ? " (the expected creator wallet)" : adminIsExpectedCreator === false ? " (NOT the expected creator wallet!)" : ""}${cfg.adminRevoked ? " (admin revoked: the split is permanent)" : ""}.`
     : !exact
-      ? `Fee sharing exists but is [${shareholders.map((s) => `${s.address}:${s.shareBps}`).join(", ")}], not 100% to the vault ${vault.toBase58()}.`
-      : "Fee sharing lists the vault, but the curve's creator is not the sharing config, so fees do not flow through it yet.";
+      ? `Fee sharing exists but is [${shareholders.map((s) => `${s.address}:${s.shareBps}`).join(", ")}], not 100% to the fee wallet ${vault.toBase58()}.`
+      : "Fee sharing lists the fee wallet, but the curve's creator is not the sharing config, so fees do not flow through it yet.";
   return { ...base, state, admin, adminRevoked: cfg.adminRevoked, shareholders, adminIsExpectedCreator, detail };
 }
 
 /**
- * The instructions the $HIVE creator signs to route 100% of $HIVE's creator fees to the vault PDA. Pre-graduation only
+ * The instructions the $HIVE creator signs to route 100% of $HIVE's creator fees to the fee wallet (`vault`). Pre-graduation only
  * (a graduated coin needs the PumpSwap pool variant: use pump.fun's own fee-sharing page). Refuses unless `creator` really
  * is $HIVE's creator (or its sharing admin). Builds only: nothing is signed or sent here.
  */
 export async function buildHiveFeeShareInstructions(connection: Connection, hiveMint: PublicKey, creator: PublicKey, vault: PublicKey): Promise<TransactionInstruction[]> {
   const info = await checkHiveMint(connection, hiveMint);
-  if (info.stage === "graduated") throw new HiveMintError("$HIVE has graduated. This helper only builds the pre-graduation fee-share transaction; set the vault as 100% shareholder on pump.fun instead.");
+  if (info.stage === "graduated") throw new HiveMintError("$HIVE has graduated. This helper only builds the pre-graduation fee-share transaction; set the fee wallet as 100% shareholder on pump.fun instead.");
   const status = await hiveFeeStatus(connection, hiveMint, vault);
   if (status.state === "match") return [];
   const config = feeSharingConfigPda(hiveMint);

@@ -95,10 +95,10 @@ export default async function Home() {
       <CellSection cell="fees" side="right" eyebrow="Step 2 · Creator fees" title="Every trade pays a fee." icon={icons.fees}>
         All of $HIVE&apos;s creator fees, and {PROTOCOL.treasuryFeeSharePct}% of the fees from tokens launched here, are routed to one place.
       </CellSection>
-      <CellSection cell="treasury" side="left" eyebrow="Step 3 · Treasury" title="Fees gather in a vault no one can empty." icon={icons.treasury}>
-        The treasury is owned by a program with no withdraw function. Funds can only leave to buy tokens that are then burned.
+      <CellSection cell="treasury" side="left" eyebrow="Step 3 · Treasury" title="Fees gather in the fee wallet." icon={icons.treasury}>
+        The fees land in the Hive dev wallet, a public address. There is no program and no bot: the dev signs each buyback and burn himself, and every one is on-chain.
       </CellSection>
-      <CellSection cell="buybacks" side="right" eyebrow="Step 4 · Buybacks" title="The vault buys." icon={icons.buybacks}>
+      <CellSection cell="buybacks" side="right" eyebrow="Step 4 · Buybacks" title="The dev buys." icon={icons.buybacks}>
         {PROTOCOL.hiveSharePct}% buys $HIVE. The other {PROTOCOL.ecosystemSharePct}% is split evenly across the top {PROTOCOL.targets} paired tokens, chosen by real buyers and volume.
       </CellSection>
       <CellSection cell="burns" side="left" eyebrow="Step 5 · Burns" title="Then it burns everything it bought." icon={icons.burns}>

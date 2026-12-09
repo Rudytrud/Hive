@@ -1,5 +1,5 @@
 {
-  "$comment": "Coins launched on the Hive Launchpad right after $HIVE exists (docs/MAINNET-LAUNCH-RUNBOOK.md step 4b). $HIVE itself is NOT launched here: Pip launches it with Proxima on Pump.fun (SOL-paired) and this config only names it. List any number of paired tokens. Names and tickers are final (Pip, Dec 8 2026). Images, descriptions and metadata URIs are PLACEHOLDERS (placeholderMetadata): replace them before mainnet; a mainnet run refuses while the flag is true. hive.creator and launchWallet are public addresses (Pip, Dec 9 2026): the same wallet created $HIVE on Proxima and launches BEE and HONEY and receives their 80% creator-fee share. A run on that network refuses to sign with any other wallet. Devnet tests use throwaway keys, never this one. A uri starting with / is resolved against the site URL at launch time. devBuyHive is in whole $HIVE (6 decimals allowed). treasuryShareBps is the share of the coin's creator fees routed to the Hive vault (2000 = 20%, same as a normal site launch).",
+  "$comment": "Genesis paired coins (docs/MAINNET-LAUNCH-RUNBOOK.md section 4). $HIVE is NOT launched here: Pip launches it with Proxima on Pump.fun (SOL-paired) from hive.creator; genesis launches these coins quoted in that existing $HIVE, from launchWallet. Both mainnet addresses are public; nothing in this repo signs with them, and on mainnet the run refuses any other wallet. Devnet tests use throwaway keys. Metadata and images are final (apps/web/public/genesis, served at https://hivelaunch.fun/genesis/...; the domain must serve them before the creates). devBuySol: each dev buy is worth that much SOL, done as one Pump multi-hop swap SOL -> $HIVE -> coin (exactly the $HIVE bought is spent). treasuryShareBps: share of the coin's creator fees to the Hive vault (2000 = 20%; the launch wallet gets the other 80%).",
   "hive": {
     "mint": null,
     "creator": {
@@ -13,18 +13,16 @@
     {
       "name": "Bee",
       "symbol": "BEE",
-      "uri": "/genesis/bee.json",
-      "devBuyHive": "0",
+      "uri": "https://hivelaunch.fun/genesis/bee.json",
       "treasuryShareBps": 2000,
-      "placeholderMetadata": true
+      "devBuySol": "0.5"
     },
     {
       "name": "Honey",
       "symbol": "HONEY",
-      "uri": "/genesis/honey.json",
-      "devBuyHive": "0",
+      "uri": "https://hivelaunch.fun/genesis/honey.json",
       "treasuryShareBps": 2000,
-      "placeholderMetadata": true
+      "devBuySol": "0.5"
     }
   ]
 }
