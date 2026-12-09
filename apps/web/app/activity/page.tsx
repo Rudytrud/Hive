@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { ACTIVITY_LABEL, isBase58Address, type ActivityKind } from "@hive/shared";
 import { Empty, LoadError, PageHeader, TxLink } from "@/components/ui";
 import { listActivity } from "@/lib/data";
-import { env, isLive } from "@/lib/env";
+import { env } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { assetLabel, big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Activity" };
@@ -39,7 +40,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
             kind || token ? (
               <Empty title="No events match" body="No activity fits that filter." action={{ href: "/activity", label: "Clear filters" }} />
             ) : (
-              <Empty title="No activity yet" body={isLive ? "The first event appears when the keeper collects fees or commits a ranking." : "Hive is in prelaunch. The feed starts with the first fee collection after $HIVE launches."} />
+              <Empty title="No activity yet" body={isLive ? "The first event appears when a buyback or burn is recorded." : "The feed starts once the index is recording fee collections."} />
             )
           ) : (
             <div className="table-wrap">

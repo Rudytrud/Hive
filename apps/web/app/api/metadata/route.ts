@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "@hive/config";
 import { count, gt } from "drizzle-orm";
 import { getDb, metadataBlobs } from "@hive/database";
-import { isLive } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { imageProblem, launchSchema } from "@/lib/launch-schema";
 
 export const runtime = "nodejs";
@@ -28,7 +28,7 @@ const fail = (status: number, error: string) => NextResponse.json({ error }, { s
  * deployment's own database (METADATA_STORAGE=database) on devnet and previews.
  */
 export async function POST(req: Request) {
-  if (!isLive) return fail(403, "Launching is disabled while Hive is in prelaunch.");
+  if (!isLive) return fail(403, "Launching is disabled until Hive is configured.");
   const env = loadServerEnv();
   const useDb = env.METADATA_STORAGE === "database" && !!env.DATABASE_URL;
   if (!useDb && (env.METADATA_STORAGE !== "pinata" || !env.PINATA_JWT)) return fail(503, "Metadata storage is not configured on this deployment.");

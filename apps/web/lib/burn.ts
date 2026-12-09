@@ -48,6 +48,10 @@ export interface FeeSource {
   budgetHive: bigint;
   ixs: TransactionInstruction[];
   skipped?: string;
+  /** True when several coins share one creator vault and the amount cannot be split. */
+  pooled?: boolean;
+  /** Why the row is one total instead of a per-coin figure. */
+  note?: string;
 }
 
 export interface Job {
@@ -71,6 +75,24 @@ export function planBurn(sol: bigint, hive: bigint, targets: string[], allocatio
   const s = allocate(sol, targets.length, allocation);
   const h = allocate(hive, targets.length, allocation);
   return { targets, sol: { hive: s.hive, targets: s.targets, unspent: s.carried }, hive: { hive: h.hive, targets: h.targets, unspent: h.carried } };
+}
+
+/** SOL quote on a Pump curve is either the zero key or wrapped SOL. */
+export function isSolQuote(quote: PublicKey): boolean {
+  return quote.equals(PublicKey.default) || quote.equals(NATIVE_MINT);
+}
+
+/**
+ * Suggested burn budget for one creator vault that several coins share.
+ * A SOL vault holds $HIVE's own fees (it is SOL-quoted), so all of it counts.
+ * A $HIVE vault holds the paired coins' fees and cannot be split per coin, so the
+ * suggestion is the treasury share of the whole vault. The page leaves the amount editable.
+ */
+export function pooledBudget(kind: "sol" | "hive" | "other", amount: bigint, treasuryShareBps = TREASURY_SHARE_BPS) {
+  const gain = amount > 0n ? amount : 0n;
+  if (kind === "sol") return { budgetSol: gain, budgetHive: 0n };
+  if (kind === "hive") return { budgetSol: 0n, budgetHive: (gain * BigInt(treasuryShareBps)) / 10_000n };
+  return { budgetSol: 0n, budgetHive: 0n };
 }
 
 /** Pure: the part of a distribution that counts toward the burn budget. */
@@ -151,6 +173,71 @@ export class BurnBuilder {
   }
   async solBalance(): Promise<bigint> {
     return BigInt(await this.connection.getBalance(this.wallet, "confirmed"));
+  }
+
+  /** The curve's quote mint, or null when the coin is not a Pump curve yet. SOL is normalized to wrapped SOL. */
+  async curveQuote(mint: PublicKey): Promise<PublicKey | null> {
+    const curve = await this.connection.getAccountInfo(bondingCurvePda(mint), "confirmed");
+    if (!curve || !curve.owner.equals(PUMP_PROGRAM_ID)) return null;
+    const quote = PUMP_SDK.decodeBondingCurve(curve).quoteMint;
+    return isSolQuote(quote) ? NATIVE_MINT : quote;
+  }
+
+  /**
+   * One row per claim. A coin with fee sharing is claimed on its own. Coins with no sharing config
+   * pay the creator's vault for their quote mint, and every coin on that quote shares the one vault,
+   * so they become a single row. The quote mint is read from the curve, not assumed.
+   */
+  async claimSources(coins: { mint: PublicKey; label: string }[], treasuryShareBps = TREASURY_SHARE_BPS): Promise<FeeSource[]> {
+    const pools = new Map<string, { quote: PublicKey; kind: "sol" | "hive" | "other"; labels: string[] }>();
+    const out: FeeSource[] = [];
+    for (const c of coins) {
+      const quote = await this.curveQuote(c.mint);
+      if (!quote) {
+        out.push({ mint: c.mint.toBase58(), label: c.label, kind: c.mint.equals(this.hiveMint) ? "hive" : "coin", shareBps: 0, solGain: 0n, hiveGain: 0n, solNet: 0n, budgetSol: 0n, budgetHive: 0n, ixs: [], skipped: "not on Pump yet" });
+        continue;
+      }
+      const cfg = await this.connection.getAccountInfo(feeSharingConfigPda(c.mint), "confirmed");
+      if (cfg) {
+        out.push(await this.feeSource(c.mint, c.label, treasuryShareBps));
+        continue;
+      }
+      const kind: "sol" | "hive" | "other" = quote.equals(NATIVE_MINT) ? "sol" : quote.equals(this.hiveMint) ? "hive" : "other";
+      const key = quote.toBase58();
+      const g = pools.get(key) ?? { quote, kind, labels: [] };
+      g.labels.push(c.label);
+      pools.set(key, g);
+    }
+    for (const g of pools.values()) out.push(await this.pooledSource(g, treasuryShareBps));
+    return out;
+  }
+
+  /** Claim the creator vault for one quote mint. The total covers every coin in `labels`. */
+  private async pooledSource(g: { quote: PublicKey; kind: "sol" | "hive" | "other"; labels: string[] }, treasuryShareBps: number): Promise<FeeSource> {
+    const label = g.labels.join(" + ");
+    const quoteName = g.kind === "sol" ? "SOL" : g.kind === "hive" ? "$HIVE" : g.quote.toBase58();
+    const note = `${label} ${g.labels.length === 1 ? "has" : "have"} no fee-sharing config, so creator fees sit in one ${quoteName} vault for this wallet. Pump cannot split that total per coin.`;
+    const base: FeeSource = { mint: `vault:${g.quote.toBase58()}`, label, kind: g.kind === "hive" ? "coin" : "hive", shareBps: 0, solGain: 0n, hiveGain: 0n, solNet: 0n, budgetSol: 0n, budgetHive: 0n, ixs: [], pooled: true, note };
+    let total = 0n;
+    try {
+      const rows = await this.sdk.getCreatorVaultQuoteBalances(this.wallet, g.kind === "sol" ? [] : [g.quote]);
+      const row = rows.find((r) => r.mint.equals(g.quote));
+      total = BigInt(row?.total.toString() ?? "0");
+    } catch (e) {
+      return { ...base, skipped: `creator vault could not be read: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+    }
+    if (total <= 0n) return { ...base, skipped: "nothing in the creator vault" };
+    let ixs: TransactionInstruction[];
+    try {
+      ixs = g.kind === "sol"
+        ? await this.sdk.collectCoinCreatorFeeInstructions(this.wallet)
+        : await this.sdk.collectCoinCreatorFeeV2Instructions(this.wallet, g.quote, (await this.mintInfo(g.quote)).program, this.wallet);
+    } catch (e) {
+      return { ...base, skipped: `cannot claim the vault: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+    }
+    const solGain = g.kind === "sol" ? total : 0n;
+    const hiveGain = g.kind === "hive" ? total : 0n;
+    return { ...base, solGain, hiveGain, ...pooledBudget(g.kind, total, treasuryShareBps), ixs, note: g.kind === "hive" ? `${note} The suggestion is ${treasuryShareBps / 100}% of the vault.` : g.kind === "sol" ? `${note} The suggestion is the whole SOL vault, which is where $HIVE's fees land.` : note };
   }
 
   /** What distributing `mint`'s creator fees would pay the fee wallet now (simulated), with the instructions. */

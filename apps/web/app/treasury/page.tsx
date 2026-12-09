@@ -5,7 +5,8 @@ import { CopyAddress } from "@/components/CopyAddress";
 import { SplitBar } from "@/components/SplitBar";
 import { Empty, Figures, LoadError, PageHeader, Section, TxLink } from "@/components/ui";
 import { getTreasuryTotals, listActivity } from "@/lib/data";
-import { env, isLive, PROTOCOL } from "@/lib/env";
+import { env, PROTOCOL } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { assetLabel, big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Treasury" };

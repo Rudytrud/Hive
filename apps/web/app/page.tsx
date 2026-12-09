@@ -11,7 +11,8 @@ import { FeaturedCoins } from "@/components/FeaturedCoins";
 import { HiveContract } from "@/components/HiveContract";
 import { TokenTable } from "@/components/TokenTable";
 import { getStats, getVaultLamports, listTokens } from "@/lib/data";
-import { env, isLive, PROTOCOL } from "@/lib/env";
+import { env, PROTOCOL } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { launchedCoins, unseenLaunched } from "@/lib/featured";
 import { sol } from "@/lib/format";
 
@@ -85,7 +86,7 @@ export default async function Home() {
               </div>
             ))}
           </dl>
-          {!isLive && <p className="mt-5 max-w-[40ch] text-[0.9375rem] text-muted">Real figures. The site is still in prelaunch, so the index is empty and these stay at zero.</p>}
+          {!isLive && <p className="mt-5 max-w-[40ch] text-[0.9375rem] text-muted">Real figures. The index is not recording yet, so these stay at zero.</p>}
           <Link href="/explore" className="btn btn-primary mt-10 min-h-[3.75rem] px-9 text-[1.125rem]">
             Explore the ecosystem <Arrow />
           </Link>

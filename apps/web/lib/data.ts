@@ -1,7 +1,8 @@
 import "server-only";
 import { getDb } from "@hive/database";
 import * as q from "@hive/database";
-import { env, isLive } from "./env";
+import { env } from "./env";
+import { isLive } from "./server-status";
 
 /**
  * Every read goes through here. Three outcomes, and pages show each honestly:

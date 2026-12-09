@@ -3,7 +3,8 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { z } from "zod";
 import { getDb, launchAttempts, markets, tokenMetadata, tokens } from "@hive/database";
 import { isBase58Address } from "@hive/shared";
-import { env, isLive } from "@/lib/env";
+import { env } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { verifyHivePairing } from "@/lib/verify-curve";
 
 export const runtime = "nodejs";
@@ -21,7 +22,7 @@ const fail = (status: number, error: string) => NextResponse.json({ error }, { s
 
 /** Indexes a new coin only after reading its curve on-chain. Safe to call twice for the same mint. */
 export async function POST(req: Request) {
-  if (!isLive || !env.NEXT_PUBLIC_HIVE_MINT) return fail(403, "Launching is disabled while Hive is in prelaunch.");
+  if (!isLive || !env.NEXT_PUBLIC_HIVE_MINT) return fail(403, "Launching is disabled until Hive is configured.");
   const rpc = process.env.SOLANA_RPC_URL || env.NEXT_PUBLIC_SOLANA_RPC_URL;
   const db = getDb();
   if (!rpc || !db) return fail(503, "The index is not configured on this deployment.");

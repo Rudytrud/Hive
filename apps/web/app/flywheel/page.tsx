@@ -6,7 +6,7 @@ import { TokenTable } from "@/components/TokenTable";
 import { Empty, Figures, LoadError, PageHeader, Section, TxLink } from "@/components/ui";
 import { Wheel } from "@/components/Wheel";
 import { getVaultLamports, listCycles, listTokens } from "@/lib/data";
-import { isLive, status } from "@/lib/env";
+import { isLive, status } from "@/lib/server-status";
 import { big, sol, utc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Flywheel" };

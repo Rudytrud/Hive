@@ -133,7 +133,8 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
       setStep("sending");
       const signature = await connection.sendRawTransaction(createTx.serialize(), { skipPreflight: false, maxRetries: 3 });
       setStep("confirming");
-      const conf = await connection.confirmTransaction({ signature, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+      const { confirmByPolling } = await import("@/lib/confirm-http");
+      const conf = await confirmByPolling(connection, signature, plan.lastValidBlockHeight);
       if (conf.value.err) throw new Error("The create transaction failed on-chain. No token was created and only the network fee was spent.");
 
       const mint = plan.mint.publicKey.toBase58();
@@ -142,7 +143,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
         setStep("first_buy");
         try {
           const sigBuy = await connection.sendRawTransaction(buyTx.serialize(), { maxRetries: 3 });
-          const b = await connection.confirmTransaction({ signature: sigBuy, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+          const b = await confirmByPolling(connection, sigBuy, plan.lastValidBlockHeight);
           if (b.value.err) throw new Error("buy failed");
         } catch {
           setWarning("Your token exists. Your first buy could not be confirmed: check your wallet's activity before buying again, because it may still go through.");
@@ -151,7 +152,7 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
       setStep("fee_share");
       try {
         const sig2 = await connection.sendRawTransaction(feeShareTx.serialize(), { maxRetries: 3 });
-        const f = await connection.confirmTransaction({ signature: sig2, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+        const f = await confirmByPolling(connection, sig2, plan.lastValidBlockHeight);
         if (f.value.err) throw new Error("fee share failed");
       } catch {
         setWarning("Your token exists, but the fee-share transaction did not land. Until it is set, the token is listed without the “Launched on Hive” mark.");
