@@ -4,7 +4,7 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { useRef, useState } from "react";
 import type { GenesisConfig } from "@/lib/genesis-config";
-import { GENESIS_HASHES, type GenesisPreflight, type GenesisReportRow, type GenesisState } from "@/lib/genesis";
+import { fmtSol, GENESIS_HASHES, type GenesisPreflight, type GenesisReportRow, type GenesisState } from "@/lib/genesis";
 import { WalletButton } from "./WalletButton";
 
 const q = (network: string) => (network === "mainnet-beta" ? "" : `?cluster=${network}`);
@@ -104,26 +104,58 @@ export function GenesisLaunch({ config, network, hiveMintFixed, vault, vaultProb
     a.click();
   }
 
+  const feeStep = pre?.hiveFeeShareNeeded;
+  const devBuyText = (t: GenesisConfig["pairedTokens"][number]) => (Number(t.devBuySol) > 0 ? `dev buy worth ${t.devBuySol} SOL (SOL -> $HIVE -> $${t.symbol} in one swap)` : Number(t.devBuyHive) > 0 ? `dev buy ${t.devBuyHive} $HIVE` : "no dev buy");
+  const approvalNow = log.filter((l) => l.startsWith("approval ")).length;
+  const shown = config.pairedTokens.map((t) => `$${t.symbol}`).join(" and ");
+
   return (
     <div className="card max-w-[760px] px-7 py-6">
       <p className={`text-sm font-semibold ${mainnet ? "text-danger" : "text-muted"}`}>Network: {network}{mainnet ? " (real SOL)" : ""}</p>
-      <h2 className="mt-3 text-base font-semibold">$HIVE (launched outside Hive, on Pump.fun)</h2>
+
+      <h2 className="mt-4 text-base font-semibold">What happens</h2>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[0.9375rem] leading-relaxed">
+        <li>
+          <strong>Connect your wallet</strong>{wantLauncher ? <> ({wantLauncher.slice(0, 4)}…{wantLauncher.slice(-4)}, the $HIVE creator and launch wallet)</> : null}.
+        </li>
+        <li>
+          <strong>Check $HIVE.</strong> {hiveMintFixed ? "The $HIVE mint is set below." : "Paste the $HIVE mint from Proxima."} Press <em>Check $HIVE</em>: it confirms $HIVE is a live Pump.fun coin, whether its fees already go to the vault, and that you have enough SOL.
+        </li>
+        <li>
+          <strong>Approval 1 of 2</strong>: your wallet asks once to approve {feeStep === false ? "" : "up to "}{config.pairedTokens.length + (feeStep === false ? 0 : 1)} transactions: {feeStep === false ? "" : "$HIVE fee sharing (100% to the Hive vault, only if not set yet), "}
+          {config.pairedTokens.map((t) => `create $${t.symbol}`).join(", ")}. Approve all.
+        </li>
+        <li>
+          <strong>Approval 2 of 2</strong>, about 10–20 seconds later: {config.pairedTokens.map((t) => `$${t.symbol} ${devBuyText(t)}, $${t.symbol} fee sharing (${(10_000 - t.treasuryShareBps) / 100}% to you, ${t.treasuryShareBps / 100}% to the vault)`).join("; ")}. Approve all.
+        </li>
+        <li>
+          <strong>Done.</strong> Write down the two mint addresses shown at the end. Keep this tab open until then.
+        </li>
+      </ol>
+      <p className="mt-3 text-sm text-muted">
+        If anything stops (a declined prompt, a dropped connection), press the launch button again: finished steps are skipped, the same mint addresses are reused, nothing is bought twice. A rerun may ask for one more approval for what is left. Progress is kept in this browser (same site and wallet, one tab).
+      </p>
+
+      <h2 className="mt-5 text-base font-semibold">$HIVE (launched by you on Proxima)</h2>
       {hiveMintFixed ? (
         <p className="mt-1 break-all text-[0.9375rem]">{hiveMintFixed}</p>
       ) : (
         <input className="field mt-1" placeholder="$HIVE mint address" value={hiveInput} onChange={(e) => { setHiveInput(e.target.value); setPre(null); }} aria-label="$HIVE mint address" />
       )}
-      <h2 className="mt-5 text-base font-semibold">What this launches</h2>
-      <ol className="mt-2 list-decimal pl-5 text-[0.9375rem] leading-relaxed">
+
+      <h2 className="mt-5 text-base font-semibold">Coins</h2>
+      <ul className="mt-2 space-y-3">
         {config.pairedTokens.map((t) => (
-          <li key={t.symbol}>
-            ${t.symbol} ({t.name}), quoted in $HIVE, dev buy {t.devBuyHive} $HIVE, {t.treasuryShareBps / 100}% of creator fees to the vault, the rest to the connected wallet.
+          <li key={t.symbol} className="flex items-center gap-3 text-[0.9375rem] leading-snug">
+            {/^https:\/\/hivelaunch\.fun\//.test(t.uri) ? <img src={t.uri.replace(/^https:\/\/hivelaunch\.fun/, "").replace(/\.json$/, ".png")} alt="" width={44} height={44} className="rounded-lg" /> : null}
+            <span>
+              <strong>{t.name}</strong> (${t.symbol}), quoted in $HIVE: {devBuyText(t)}; creator fees {(10_000 - t.treasuryShareBps) / 100}% to you, {t.treasuryShareBps / 100}% to the vault.
+              <br />
+              <span className="break-all text-xs text-muted">{t.uri}</span>
+            </span>
           </li>
         ))}
-      </ol>
-      <p className="mt-3 text-sm text-muted">
-        One wallet approval per step (create, dev buy, fee sharing for each coin). If anything stops, press the button again: finished steps are skipped and the same mint addresses are reused. Progress is kept in this browser (same site and wallet only, one tab at a time; do not clear site data mid-launch). The download is a record of signatures, not a restore file.
-      </p>
+      </ul>
       {placeholders.length > 0 && <p className="mt-3 text-sm text-danger">Placeholder images/metadata: {placeholders.join(", ")}. Replace them in config/genesis-paired-tokens.json before mainnet.</p>}
       {blockers.map((b) => (
         <p key={b} className="mt-2 text-sm text-danger">{b}</p>
@@ -138,20 +170,21 @@ export function GenesisLaunch({ config, network, hiveMintFixed, vault, vaultProb
       {pre && (
         <div className="mt-4 text-sm leading-relaxed">
           <p className={pre.ok ? "font-semibold" : "font-semibold text-danger"}>{pre.ok ? "Ready: every check passed." : "Not ready:"}</p>
-          {pre.hive && <p>$HIVE is a live Pump.fun coin ({pre.hive.stage}); creator on the curve: {pre.hive.curveCreator}.</p>}
-          {pre.fee && <p>Fee sharing: {pre.fee.detail}</p>}
-          <p>Dev buys need {pre.needHive.toString()} $HIVE base units; this wallet holds {pre.haveHive.toString()}.</p>
+          {pre.hive && <p>$HIVE is a live Pump.fun coin ({pre.hive.stage === "curve" ? "on its bonding curve" : "graduated to PumpSwap"}).</p>}
+          {pre.fee && <p>$HIVE fee sharing: {pre.hiveFeeShareNeeded ? "not set yet. Approval 1 sets it: 100% of $HIVE's creator fees to the Hive vault." : pre.fee.detail}</p>}
+          <p>SOL needed for the rest of the launch: about {fmtSol(pre.needSol)} SOL (dev buys, rent, fees); this wallet holds {fmtSol(pre.haveSol)} SOL.</p>
+          {pre.needHive > 0n && <p>$HIVE needed for $HIVE-paid dev buys: {pre.needHive.toString()} base units; this wallet holds {pre.haveHive.toString()}.</p>}
           {pre.problems.map((p) => (
             <p key={p} className="text-danger">• {p}</p>
           ))}
         </div>
       )}
       <label className="mt-4 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the names, tickers, metadata and dev-buy amounts above.
+        <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I checked the names, tickers, images and dev buys above.
       </label>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button className="btn btn-primary" disabled={!ready || !reviewed || busy} aria-disabled={!ready || !reviewed || busy} onClick={start}>
-          {busy ? "Launching…" : `Launch ${config.pairedTokens.length} paired coins`}
+          {busy ? (approvalNow ? `Approval ${approvalNow} of 2: check your wallet…` : "Preparing…") : `Launch ${shown}`}
         </button>
         {publicKey && (
           <button className="btn btn-ghost text-sm" onClick={downloadState}>
