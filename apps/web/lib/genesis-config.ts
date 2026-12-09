@@ -25,19 +25,26 @@ export const pairedTokenSchema = z.object({
   placeholderMetadata: z.boolean().optional(),
 });
 
+const address = z.string().refine((v) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v), "a base58 address");
+const perNetwork = z.object({ "mainnet-beta": address.optional(), devnet: address.optional() }).strict();
+
 export const genesisConfigSchema = z
   .object({
     $comment: z.string().optional(),
+    /**
+     * $HIVE is launched OUTSIDE Hive (Pip uses Proxima on Pump.fun, SOL-paired, from his own wallet). Genesis only
+     * launches the paired coins, quoted in that existing coin.
+     */
     hive: z
       .object({
-        name: z.string().trim().min(1).max(32),
-        symbol: z.string().trim().min(1).max(10),
-        uri,
-        /** SOL spent on the $HIVE dev buy right after its create. It must cover every paired dev buy below. */
-        devBuySol: amount(9).default("0"),
-        placeholder: z.boolean().optional(),
+        /** $HIVE's mint. Unknown until Pip launches it: leave out and pass HIVE_MINT / fill the admin page input. */
+        mint: address.nullish().transform((v) => v ?? undefined),
+        /** The wallet that created $HIVE on each network and must own its fee sharing. Used to confirm WHO set the vault as shareholder. */
+        creator: perNetwork.default({}),
       })
-      .optional(),
+      .default({}),
+    /** Which wallet signs the BEE/HONEY launches, per network. Separate from hive.creator on purpose (undecided). Unset = whoever connects. */
+    launchWallet: perNetwork.default({}),
     pairedTokens: z.array(pairedTokenSchema).max(10),
   })
   .superRefine((c, ctx) => {
@@ -46,7 +53,7 @@ export const genesisConfigSchema = z
       const key = t.symbol.toUpperCase();
       if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: `duplicate ticker ${t.symbol}` });
       seen.add(key);
-      if (c.hive && key === c.hive.symbol.toUpperCase()) ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: "a paired token cannot reuse the $HIVE ticker" });
+      if (key === "HIVE") ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: "a paired token cannot reuse the $HIVE ticker" });
     });
   });
 

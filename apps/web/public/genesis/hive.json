@@ -1,9 +1,0 @@
-{
-  "name": "Hive",
-  "symbol": "HIVE",
-  "description": "PLACEHOLDER metadata for $HIVE, launched together with $HIVE on Hive. Replace before mainnet.",
-  "image": "https://hive-launchpad.vercel.app/genesis/hive.svg",
-  "showName": true,
-  "createdOn": "https://hive-launchpad.vercel.app",
-  "website": "https://hive-launchpad.vercel.app"
-}

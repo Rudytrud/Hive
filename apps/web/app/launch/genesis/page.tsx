@@ -10,7 +10,7 @@ import raw from "../../../../../config/genesis-paired-tokens.json";
 export const metadata: Metadata = { title: "Genesis launch", robots: { index: false, follow: false } };
 
 /**
- * Admin page for launch day: $HIVE and its genesis paired coins (config/genesis-paired-tokens.json), signed in the
+ * Admin page for launch day: the genesis paired coins (config/genesis-paired-tokens.json) quoted in the existing $HIVE, signed in the
  * operator's own wallet. Hidden unless NEXT_PUBLIC_GENESIS_UI=true. Anyone who enables it can only spend their
  * own wallet's SOL; nothing here holds keys or has privileges.
  */
@@ -27,12 +27,12 @@ export default function GenesisPage() {
   }
   return (
     <>
-      <PageHeader title="Genesis launch" lede="Launch $HIVE and its paired coins in one sitting, from your own wallet." />
+      <PageHeader title="Genesis launch" lede="Launch the paired coins in the existing $HIVE, from your own wallet." />
       <div className="shell pb-16">
         <GenesisLaunch
           config={config}
           network={env.NEXT_PUBLIC_SOLANA_NETWORK}
-          existingHiveMint={env.NEXT_PUBLIC_HIVE_MINT ?? null}
+          hiveMintFixed={env.NEXT_PUBLIC_HIVE_MINT ?? config.hive.mint ?? null}
           vault={env.NEXT_PUBLIC_TREASURY_PDA ?? null}
           vaultProblem={vaultProblem}
           appUrl={env.NEXT_PUBLIC_APP_URL ?? null}

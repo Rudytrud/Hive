@@ -4,36 +4,58 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { useRef, useState } from "react";
 import type { GenesisConfig } from "@/lib/genesis-config";
-import { GENESIS_HASHES, type GenesisReportRow, type GenesisState } from "@/lib/genesis";
+import { GENESIS_HASHES, type GenesisPreflight, type GenesisReportRow, type GenesisState } from "@/lib/genesis";
 import { WalletButton } from "./WalletButton";
 
 const q = (network: string) => (network === "mainnet-beta" ? "" : `?cluster=${network}`);
+const isAddress = (v: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
 
-export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultProblem, appUrl }: { config: GenesisConfig; network: string; existingHiveMint: string | null; vault: string | null; vaultProblem: string | null; appUrl: string | null }) {
+/** Launches the paired coins (BEE, HONEY, ...) quoted in $HIVE. $HIVE itself is launched outside Hive (Proxima on Pump.fun). */
+export function GenesisLaunch({ config, network, hiveMintFixed, vault, vaultProblem, appUrl }: { config: GenesisConfig; network: string; hiveMintFixed: string | null; vault: string | null; vaultProblem: string | null; appUrl: string | null }) {
   const { connection } = useConnection();
   const { publicKey, signAllTransactions } = useWallet();
+  const [hiveInput, setHiveInput] = useState(hiveMintFixed ?? "");
   const [log, setLog] = useState<string[]>([]);
   const [rows, setRows] = useState<GenesisReportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pre, setPre] = useState<GenesisPreflight | null>(null);
+  const [checkedFor, setCheckedFor] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const mainnet = network === "mainnet-beta";
-  const placeholders = [...(config.hive?.placeholder && !existingHiveMint ? [`$${config.hive.symbol}`] : []), ...config.pairedTokens.filter((t) => t.placeholderMetadata).map((t) => `$${t.symbol}`)];
+  const net = network === "mainnet-beta" || network === "devnet" ? network : null;
+  const expectedGenesisHash = net ? GENESIS_HASHES[net] : null;
+  const hiveMint = hiveInput.trim();
+  const placeholders = config.pairedTokens.filter((t) => t.placeholderMetadata).map((t) => `$${t.symbol}`);
   const storageKey = publicKey ? `hive-genesis:${network}:${publicKey.toBase58()}` : null;
-  const expectedGenesisHash = network === "mainnet-beta" || network === "devnet" ? GENESIS_HASHES[network] : null;
+  const wantLauncher = net ? config.launchWallet[net] : undefined;
   const blockers = [
     ...(!expectedGenesisHash ? [`Network "${network}" is not supported here (devnet or mainnet-beta only).`] : []),
     ...(vaultProblem ? [vaultProblem] : []),
-    ...(!publicKey || signAllTransactions ? [] : ["This wallet cannot sign multiple transactions. Use Phantom, Solflare or Backpack."]),
-    ...(mainnet && placeholders.length ? [`Placeholder metadata (${placeholders.join(", ")}) must be replaced before a mainnet launch.`] : []),
-    ...(!vault ? ["NEXT_PUBLIC_TREASURY_PDA (the vault) is not set."] : []),
-    ...(!existingHiveMint && !config.hive ? ["No $HIVE mint is set and the config has no `hive` entry."] : []),
+    ...(publicKey && !signAllTransactions ? ["This wallet cannot sign multiple transactions. Use Phantom, Solflare or Backpack."] : []),
+    ...(publicKey && wantLauncher && wantLauncher !== publicKey.toBase58() ? [`Connect the launch wallet ${wantLauncher} (connected: ${publicKey.toBase58()}).`] : []),
+    ...(hiveMint && !isAddress(hiveMint) ? ["The $HIVE mint is not a valid address."] : []),
     ...(config.pairedTokens.length === 0 ? ["The config lists no paired tokens."] : []),
   ];
+  const ready = pre?.ok && checkedFor === `${hiveMint}:${publicKey?.toBase58()}` && blockers.length === 0;
+
+  async function check() {
+    if (!publicKey || !vault || !expectedGenesisHash || !isAddress(hiveMint)) return;
+    setError(null);
+    setPre(null);
+    try {
+      const { genesisPreflight } = await import("@/lib/genesis");
+      const r = await genesisPreflight({ connection, expectedGenesisHash, config, vault: new PublicKey(vault), hiveMint: new PublicKey(hiveMint), creator: publicKey, state: storageKey ? (JSON.parse(localStorage.getItem(storageKey) ?? "null") as GenesisState | null) : null });
+      setPre(r);
+      setCheckedFor(`${hiveMint}:${publicKey.toBase58()}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function start() {
-    if (running.current || !publicKey || !signAllTransactions || !vault || !storageKey || !expectedGenesisHash) return;
+    if (running.current || !ready || !publicKey || !signAllTransactions || !vault || !storageKey || !expectedGenesisHash) return;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -46,7 +68,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
         signer: { publicKey, signAll: (txs) => signAllTransactions(txs) },
         config,
         vault: new PublicKey(vault),
-        existingHiveMint: existingHiveMint ? new PublicKey(existingHiveMint) : undefined,
+        hiveMint: new PublicKey(hiveMint),
         appUrl: appUrl ?? window.location.origin,
         store: {
           load: () => {
@@ -57,7 +79,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
         },
         register: async (c) => {
           const res = await fetch("/api/launch/confirm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(c) }).catch(() => null);
-          return !!res?.ok; // 403 while in prelaunch: the indexer picks the coin up once $HIVE is configured
+          return !!res?.ok; // 403 while in prelaunch: the indexer picks the coin up once the site is live
         },
         log: (l) => setLog((x) => [...x, l]),
       });
@@ -71,7 +93,6 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
     }
   }
 
-  /** Downloads the journal without the raw mint keys (they only matter for a coin whose create has not landed). */
   function downloadState() {
     if (!storageKey) return;
     const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as GenesisState;
@@ -86,18 +107,17 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
   return (
     <div className="card max-w-[760px] px-7 py-6">
       <p className={`text-sm font-semibold ${mainnet ? "text-danger" : "text-muted"}`}>Network: {network}{mainnet ? " (real SOL)" : ""}</p>
-      <h2 className="mt-3 text-base font-semibold">What this launches</h2>
+      <h2 className="mt-3 text-base font-semibold">$HIVE (launched outside Hive, on Pump.fun)</h2>
+      {hiveMintFixed ? (
+        <p className="mt-1 break-all text-[0.9375rem]">{hiveMintFixed}</p>
+      ) : (
+        <input className="field mt-1" placeholder="$HIVE mint address" value={hiveInput} onChange={(e) => { setHiveInput(e.target.value); setPre(null); }} aria-label="$HIVE mint address" />
+      )}
+      <h2 className="mt-5 text-base font-semibold">What this launches</h2>
       <ol className="mt-2 list-decimal pl-5 text-[0.9375rem] leading-relaxed">
-        {existingHiveMint ? (
-          <li>$HIVE already exists: {existingHiveMint}. Only the paired coins are launched.</li>
-        ) : (
-          <li>
-            ${config.hive!.symbol} ({config.hive!.name}), quoted in SOL, dev buy {config.hive!.devBuySol} SOL, creator fees 100% to the vault.
-          </li>
-        )}
         {config.pairedTokens.map((t) => (
           <li key={t.symbol}>
-            ${t.symbol} ({t.name}), quoted in $HIVE, dev buy {t.devBuyHive} $HIVE, {t.treasuryShareBps / 100}% of creator fees to the vault.
+            ${t.symbol} ({t.name}), quoted in $HIVE, dev buy {t.devBuyHive} $HIVE, {t.treasuryShareBps / 100}% of creator fees to the vault, the rest to the connected wallet.
           </li>
         ))}
       </ol>
@@ -108,13 +128,30 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
       {blockers.map((b) => (
         <p key={b} className="mt-2 text-sm text-danger">{b}</p>
       ))}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <WalletButton />
+        <button className="btn btn-ghost" disabled={!publicKey || !isAddress(hiveMint) || blockers.length > 0 || busy} aria-disabled={!publicKey || !isAddress(hiveMint) || blockers.length > 0 || busy} onClick={check}>
+          Check $HIVE
+        </button>
+      </div>
+      {pre && (
+        <div className="mt-4 text-sm leading-relaxed">
+          <p className={pre.ok ? "font-semibold" : "font-semibold text-danger"}>{pre.ok ? "Ready: every check passed." : "Not ready:"}</p>
+          {pre.hive && <p>$HIVE is a live Pump.fun coin ({pre.hive.stage}); creator on the curve: {pre.hive.curveCreator}.</p>}
+          {pre.fee && <p>Fee sharing: {pre.fee.detail}</p>}
+          <p>Dev buys need {pre.needHive.toString()} $HIVE base units; this wallet holds {pre.haveHive.toString()}.</p>
+          {pre.problems.map((p) => (
+            <p key={p} className="text-danger">• {p}</p>
+          ))}
+        </div>
+      )}
       <label className="mt-4 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the names, tickers, metadata and dev-buy amounts above.
       </label>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <WalletButton />
-        <button className="btn btn-primary" disabled={!publicKey || !reviewed || busy || blockers.length > 0} aria-disabled={!publicKey || !reviewed || busy || blockers.length > 0} onClick={start}>
-          {busy ? "Launching…" : existingHiveMint ? `Launch ${config.pairedTokens.length} paired coins` : `Launch $${config.hive?.symbol} + ${config.pairedTokens.length} paired coins`}
+        <button className="btn btn-primary" disabled={!ready || !reviewed || busy} aria-disabled={!ready || !reviewed || busy} onClick={start}>
+          {busy ? "Launching…" : `Launch ${config.pairedTokens.length} paired coins`}
         </button>
         {publicKey && (
           <button className="btn btn-ghost text-sm" onClick={downloadState}>
@@ -132,7 +169,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultP
               <a className="underline" href={`https://explorer.solana.com/address/${r.mint}${q(network)}`} target="_blank" rel="noreferrer">
                 {r.mint}
               </a>
-              {r.role === "paired" && <span className="text-muted"> (site index: {r.registered === true ? "registered" : "indexer will pick it up"})</span>}
+              <span className="text-muted"> (site index: {r.registered === true ? "registered" : "indexer will pick it up"})</span>
             </li>
           ))}
         </ul>

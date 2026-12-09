@@ -3,18 +3,22 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ComputeBudgetProgram, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { hiveNeededForDevBuys, pairedShareholders, resolveUri, toBaseUnits, type GenesisConfig } from "./genesis-config";
+import { checkHiveMint, hiveFeeStatus, HiveMintError, type HiveFeeStatus, type HiveMintInfo } from "./hive-mint";
 import { pairedFeeShareInstructions, planLaunch } from "./launch";
 
 /**
- * Genesis: launch $HIVE (SOL-quoted) and, straight after, every coin in config/genesis-paired-tokens.json
- * quoted in $HIVE. Shared by the devnet script (keypair signer) and the /launch/genesis admin page (browser wallet).
+ * Genesis: launch the coins in config/genesis-paired-tokens.json (BEE, HONEY, ...) quoted in an EXISTING $HIVE.
+ * $HIVE itself is not launched here: Pip creates it outside Hive (Proxima on Pump.fun, SOL-paired, his own wallet).
+ * Shared by the devnet script (keypair signer) and the /launch/genesis admin page (browser wallet).
  *
- * Order, one transaction each (see docs/MAINNET-LAUNCH-RUNBOOK.md 4b for why not a bundle):
- *   $HIVE create -> $HIVE dev buy (SOL) -> $HIVE fee sharing, 100% to the vault
- *   then per paired coin: create -> dev buy paid in $HIVE (bought by the $HIVE dev buy) -> fee sharing (creator/vault) -> register
+ * Before anything is saved or signed (`genesisPreflight`): right cluster, right wallet, $HIVE is a live Pump coin that can
+ * be a quote token, $HIVE's creator fees already go 100% to the vault, and the wallet holds enough $HIVE for the dev buys.
+ * Then per paired coin, one transaction each (see docs/MAINNET-LAUNCH-RUNBOOK.md 4b for why not a bundle):
+ *   create -> dev buy paid in $HIVE -> fee sharing (creator/vault) -> register
+ * An optional, off-by-default step first buys $HIVE with SOL (`buyHiveSol`) so the wallet can afford the dev buys.
  *
  * Idempotent: every mint keypair is saved before its create is sent, and every step first checks the chain
- * (mint exists, sharing config already has the wanted shareholders, a saved signature landed), so a rerun after
+ * (curve exists, sharing config already has the wanted shareholders, a saved signature landed), so a rerun after
  * any failure finishes the job without creating a second coin or a second dev buy.
  */
 export interface GenesisSigner {
@@ -29,7 +33,7 @@ export interface SentStep {
 }
 
 export interface GenesisCoinState {
-  role: "hive" | "paired";
+  role: "paired";
   name: string;
   symbol: string;
   mint: string;
@@ -47,6 +51,8 @@ export interface GenesisState {
   genesisHash: string;
   creator: string;
   hiveMint?: string;
+  /** The optional "buy $HIVE with SOL first" transaction (buyHiveSol). */
+  fundHive?: SentStep;
   coins: Record<string, GenesisCoinState>;
 }
 
@@ -56,7 +62,7 @@ export interface GenesisStore {
 }
 
 export interface GenesisReportRow {
-  role: "hive" | "paired";
+  role: "paired";
   name: string;
   symbol: string;
   mint: string;
@@ -81,8 +87,10 @@ export interface GenesisOptions {
   store: GenesisStore;
   /** The Hive vault PDA (["sol_vault"] of the program). $HIVE fees go 100% here; paired coins send their treasury share. */
   vault: PublicKey;
-  /** Set when $HIVE already exists: only the paired coins are launched. */
-  existingHiveMint?: PublicKey;
+  /** The existing $HIVE mint (launched outside Hive). */
+  hiveMint: PublicKey;
+  /** Opt-in (default off): spend this many SOL to buy the $HIVE the dev buys need, before the first create. Curve-stage $HIVE only. */
+  buyHiveSol?: string;
   appUrl?: string;
   slippagePct?: number; // create-time slippage for planLaunch
   /** Registers a paired coin with the site index (POST /api/launch/confirm). Return false when the site refused (e.g. prelaunch). */
@@ -92,7 +100,8 @@ export interface GenesisOptions {
 
 export class GenesisError extends Error {}
 
-const keyOf = (role: "hive" | "paired", symbol: string) => `${role}:${symbol.toUpperCase()}`;
+const keyOf = (role: "paired", symbol: string) => `${role}:${symbol.toUpperCase()}`;
+export const networkOf = (genesisHash: string): "devnet" | "mainnet-beta" | null => (genesisHash === GENESIS_HASHES.devnet ? "devnet" : genesisHash === GENESIS_HASHES["mainnet-beta"] ? "mainnet-beta" : null);
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** Base58 of raw bytes (a transaction signature), so a signed transaction's id is known before it is broadcast. */
@@ -135,33 +144,94 @@ async function priorOutcome(connection: Connection, step: SentStep | undefined) 
   return step ? waitForSignature(connection, step) : "none";
 }
 
+export interface GenesisPreflight {
+  ok: boolean;
+  problems: string[];
+  network: "devnet" | "mainnet-beta" | null;
+  hive?: HiveMintInfo;
+  fee?: HiveFeeStatus;
+  /** $HIVE base units the unrecorded paired dev buys need (slippage included) and the wallet holds right now. */
+  needHive: bigint;
+  haveHive: bigint;
+  /** True when the only problem is a $HIVE shortfall that buyHiveSol will fix. */
+  fundable: boolean;
+}
+
+/** Read-only. Everything that can be checked before the first signature, as a list of problems (never throws on a finding). */
+export async function genesisPreflight(o: Pick<GenesisOptions, "connection" | "expectedGenesisHash" | "config" | "vault" | "hiveMint" | "buyHiveSol"> & { creator: PublicKey; state?: GenesisState | null }): Promise<GenesisPreflight> {
+  const { connection, config, vault, hiveMint, creator } = o;
+  const problems: string[] = [];
+  const out: GenesisPreflight = { ok: false, problems, network: null, needHive: 0n, haveHive: 0n, fundable: false };
+  const genesisHash = await connection.getGenesisHash();
+  out.network = networkOf(genesisHash);
+  if (genesisHash !== o.expectedGenesisHash) {
+    problems.push(`The RPC is on a different cluster (genesis ${genesisHash}) than the one you chose (${o.expectedGenesisHash}).`);
+    return out;
+  }
+  const net = out.network;
+  if (net === "mainnet-beta") {
+    const flagged = config.pairedTokens.filter((t) => t.placeholderMetadata).map((t) => t.symbol);
+    if (flagged.length) problems.push(`Placeholder metadata (${flagged.join(", ")}) must be replaced before a mainnet launch.`);
+  }
+  const wantLauncher = net ? config.launchWallet[net] : undefined;
+  if (wantLauncher && wantLauncher !== creator.toBase58()) problems.push(`This network's launch wallet is ${wantLauncher}; the connected wallet is ${creator.toBase58()}. Switch wallets.`);
+  if (config.hive.mint && config.hive.mint !== hiveMint.toBase58()) problems.push(`The config names $HIVE ${config.hive.mint}, not ${hiveMint.toBase58()}.`);
+
+  try {
+    out.hive = await checkHiveMint(connection, hiveMint);
+  } catch (e) {
+    problems.push(e instanceof HiveMintError ? e.message : `Could not read $HIVE: ${e instanceof Error ? e.message : String(e)}`);
+    return Object.assign(out, { ok: false });
+  }
+  const wantCreator = net ? config.hive.creator[net] : undefined;
+  try {
+    out.fee = await hiveFeeStatus(connection, hiveMint, vault, wantCreator ? new PublicKey(wantCreator) : undefined);
+    if (out.fee.state !== "match") problems.push(`$HIVE's creator fees do not go 100% to the vault yet. ${out.fee.detail} Set that first (runbook 4b step 2).`);
+    else if (out.fee.adminIsExpectedCreator === false) problems.push(`$HIVE's fee sharing is controlled by ${out.fee.admin}, not the expected creator wallet ${wantCreator}.`);
+  } catch (e) {
+    problems.push(`Could not read $HIVE's fee sharing: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // $HIVE the wallet needs for dev buys that are not recorded as done yet.
+  const pending = config.pairedTokens.filter((t) => toBaseUnits(t.devBuyHive, 6) > 0n && !o.state?.coins[keyOf("paired", t.symbol)]?.devBuy);
+  out.needHive = hiveNeededForDevBuys({ ...config, pairedTokens: pending }, DEV_BUY_SLIPPAGE_PCT);
+  if (out.needHive > 0n) {
+    const prog = new PublicKey(out.hive.tokenProgram);
+    const bal = await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(hiveMint, creator, false, prog), "confirmed").catch(() => null);
+    out.haveHive = BigInt(bal?.value.amount ?? "0");
+    if (out.haveHive < out.needHive) {
+      if (o.buyHiveSol && toBaseUnits(o.buyHiveSol, 9) > 0n && out.hive.stage === "curve" && !o.state?.fundHive) out.fundable = true;
+      else problems.push(`The paired dev buys need ${out.needHive} $HIVE base units (slippage included) and ${creator.toBase58()} holds ${out.haveHive}. Buy $HIVE with this wallet (or lower devBuyHive${out.hive.stage === "curve" ? ", or opt in to buying it with SOL" : ""}) and rerun.`);
+    }
+  }
+  out.ok = problems.length === 0;
+  return out;
+}
+
 export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]> {
-  const { connection, signer, config, store, vault } = o;
+  const { connection, signer, config, store, vault, hiveMint } = o;
   const log = o.log ?? (() => {});
   const slippage = o.slippagePct ?? 3;
   const creator = signer.publicKey;
   const genesisHash = await connection.getGenesisHash();
-  if (genesisHash !== o.expectedGenesisHash) throw new GenesisError(`The RPC is on a different cluster (genesis ${genesisHash}) than the one you chose (${o.expectedGenesisHash}). Nothing was signed.`);
-  if (genesisHash === GENESIS_HASHES["mainnet-beta"]) {
-    const flagged = [...(config.hive?.placeholder && !o.existingHiveMint ? [config.hive.symbol] : []), ...config.pairedTokens.filter((t) => t.placeholderMetadata).map((t) => t.symbol)];
-    if (flagged.length) throw new GenesisError(`Refusing to launch on mainnet with placeholder metadata (${flagged.join(", ")}). Replace the metadata and remove the placeholder flags in the config.`);
-  }
   const sdk = new OnlinePumpSdk(connection);
 
   let state = store.load();
   if (state && (state.genesisHash !== genesisHash || state.creator !== creator.toBase58())) {
     throw new GenesisError(`The saved genesis state belongs to another cluster or wallet (${state.creator}). Use a fresh state file.`);
   }
+  if (state?.hiveMint && state.hiveMint !== hiveMint.toBase58()) throw new GenesisError(`Saved state is for $HIVE ${state.hiveMint}, not ${hiveMint.toBase58()}.`);
+  // Nothing is saved or signed until every precondition holds.
+  const pre = await genesisPreflight({ ...o, creator, state });
+  if (!pre.ok && !pre.fundable) throw new GenesisError(`Preflight failed, nothing was signed:\n - ${pre.problems.join("\n - ")}`);
+  log(`$HIVE ${hiveMint.toBase58()} (${pre.hive!.stage}); fee sharing -> vault (${pre.fee!.admin ?? "?"} controls it)`);
   state ??= { version: 1, genesisHash, creator: creator.toBase58(), coins: {} };
-  if (o.existingHiveMint) {
-    if (state.hiveMint && state.hiveMint !== o.existingHiveMint.toBase58()) throw new GenesisError(`Saved state is for $HIVE ${state.hiveMint}, not ${o.existingHiveMint.toBase58()}.`);
-    state.hiveMint = o.existingHiveMint.toBase58();
-  }
+  state.hiveMint = hiveMint.toBase58();
   const save = () => store.save(state!);
   save();
   const rows: GenesisReportRow[] = [];
 
-  const coinFor = (role: "hive" | "paired", name: string, symbol: string, rawUri: string): GenesisCoinState => {
+  const coinFor = (role: "paired", name: string, symbol: string, rawUri: string): GenesisCoinState => {
     const k = keyOf(role, symbol);
     const prior = state!.coins[k];
     if (prior) {
@@ -245,62 +315,26 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
     return kp;
   }
 
-  // ---- $HIVE --------------------------------------------------------------------------------------
-  if (!state.hiveMint) {
-    if (!config.hive) throw new GenesisError("No $HIVE mint given and the config has no `hive` entry to launch.");
-    const h = config.hive;
-    const coin = coinFor("hive", h.name, h.symbol, h.uri);
-    const mint = new PublicKey(coin.mint);
-    const existed = await curveExists(mint);
-    log(`$HIVE ${coin.symbol} ${mint.toBase58()}${existed ? " (exists)" : ""}`);
-    const devBuy = toBaseUnits(h.devBuySol, 9);
-    const quoteAmount = new BN(devBuy.toString());
-    // create + ATA + buy reference ~33 accounts, over the 1232-byte limit: create, then the buy (found in devnet.ts).
-    const createIx = await PUMP_SDK.createV2Instruction({ mint, name: h.name, symbol: h.symbol, uri: coin.uri, creator, user: creator, mayhemMode: false });
-    if (!existed && (await priorOutcome(connection, coin.create)) !== "landed") {
-      const mintKp = mintKeypairOf(coin);
-      await sendStep(coin, "create", (rec) => send([createIx], 300_000, rec, mintKp));
+  // ---- optional: buy the $HIVE the dev buys need, with SOL (off unless buyHiveSol is set) ---------------
+  if (pre.fundable) {
+    if (!state.fundHive || (await priorOutcome(connection, state.fundHive)) !== "landed") {
+      log(`buying $HIVE with ${o.buyHiveSol} SOL (opt-in funding step)`);
+      const ixs = await devBuyInstructions(hiveMint, new BN(toBaseUnits(o.buyHiveSol!, 9).toString()));
+      const step = await send(ixs, 400_000, (s0) => {
+        state!.fundHive = s0;
+        save();
+      });
+      if ((await waitForSignature(connection, step)) !== "landed") throw new GenesisError(`The $HIVE funding buy did not land: ${step.signature}. Rerun to retry.`);
+      log(`  fund ${step.signature}`);
     }
-    if (devBuy > 0n && (await priorOutcome(connection, coin.devBuy)) !== "landed") {
-      // A buy against a curve created by someone else's buys since: re-quote from the live curve.
-      const live = await devBuyInstructions(mint, quoteAmount);
-      await sendStep(coin, "devBuy", (rec) => send(live, 300_000, rec));
-    }
-    const hiveWant = [{ address: vault, shareBps: 10_000 }];
-    const hiveFees = await sharingConfigState(mint, hiveWant);
-    if (hiveFees === "mismatch") throw new GenesisError(`$${coin.symbol}'s fee sharing exists but is not 100% to the vault ${vault.toBase58()}. Stopping: fix it by hand (the creator can edit it) and rerun.`);
-    if (hiveFees === "absent") {
-      const fee: TransactionInstruction[] = [
-        await PUMP_SDK.sweepCreatorFeeInstruction({ payer: creator, mint, creator, quoteMint: PublicKey.default }),
-        await PUMP_SDK.createFeeSharingConfig({ creator, mint, pool: null }),
-        await PUMP_SDK.updateFeeShares({ authority: creator, mint, currentShareholders: [creator], newShareholders: hiveWant }),
-      ];
-      await sendStep(coin, "feeShare", (rec) => send(fee, 300_000, rec));
-    }
-    state.hiveMint = mint.toBase58();
-    save();
-    rows.push({ role: "hive", name: coin.name, symbol: coin.symbol, mint: coin.mint, status: existed ? "existed" : "created", signatures: { create: coin.create?.signature, devBuy: coin.devBuy?.signature, feeShare: coin.feeShare?.signature }, registered: "skipped" });
-  } else {
-    log(`$HIVE exists: ${state.hiveMint}`);
-    // Paired launches rely on $HIVE's creator fees reaching the vault: refuse to continue if they do not.
-    const m = new PublicKey(state.hiveMint);
-    const fees = await sharingConfigState(m, [{ address: vault, shareBps: 10_000 }]);
-    if (fees !== "match") throw new GenesisError(`$HIVE ${state.hiveMint} does not route 100% of its creator fees to the vault ${vault.toBase58()} (${fees}). Do runbook 4 step 2 first.`);
-    const c = Object.values(state.coins).find((x) => x.role === "hive" && x.mint === state!.hiveMint);
-    if (c) rows.push({ role: "hive", name: c.name, symbol: c.symbol, mint: c.mint, status: "existed", signatures: { create: c.create?.signature, devBuy: c.devBuy?.signature, feeShare: c.feeShare?.signature }, registered: "skipped" });
   }
-  const hiveMint = new PublicKey(state.hiveMint);
 
   // ---- paired coins ------------------------------------------------------------------------------
   const quoteTokenProgram = await sdk.fetchQuoteTokenProgram(hiveMint);
-  // Budget for dev buys not yet recorded. In a fresh genesis this runs after the $HIVE steps (the $HIVE is bought by them),
-  // so a shortfall stops the run before the first paired coin; raise hive.devBuySol on a *new* run, or top the wallet up.
-  const pending = config.pairedTokens.filter((t) => toBaseUnits(t.devBuyHive, 6) > 0n && !state!.coins[keyOf("paired", t.symbol)]?.devBuy);
-  const needHive = hiveNeededForDevBuys({ ...config, pairedTokens: pending }, DEV_BUY_SLIPPAGE_PCT);
-  if (needHive > 0n) {
-    const bal = await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(hiveMint, creator, false, quoteTokenProgram), "confirmed").catch(() => null);
-    const have = BigInt(bal?.value.amount ?? "0");
-    if (have < needHive) throw new GenesisError(`The paired dev buys need ${needHive} $HIVE base units (slippage included); the wallet holds ${have}. Buy more $HIVE with this wallet or lower devBuyHive, then rerun.`);
+  if (pre.fundable) {
+    // Re-check after the funding buy, still before the first create.
+    const post = await genesisPreflight({ ...o, buyHiveSol: undefined, creator, state });
+    if (!post.ok) throw new GenesisError(`Still not ready after buying $HIVE, nothing else was signed:\n - ${post.problems.join("\n - ")}`);
   }
 
   for (const t of config.pairedTokens) {
@@ -341,7 +375,7 @@ export function formatReport(rows: GenesisReportRow[], cluster: string): string 
   const q = cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`;
   const lines = rows.map((r) => {
     const tx = Object.entries(r.signatures).filter(([, s]) => s).map(([k, s]) => `    ${k}: https://explorer.solana.com/tx/${s}${q}`);
-    return [`${r.role === "hive" ? "$HIVE " : "paired"} ${r.symbol.padEnd(6)} ${r.mint} (${r.status}; registered: ${r.registered})`, `    mint: https://explorer.solana.com/address/${r.mint}${q}`, `    pump: https://pump.fun/coin/${r.mint}`, ...tx].join("\n");
+    return [`paired ${r.symbol.padEnd(6)} ${r.mint} (${r.status}; registered: ${r.registered})`, `    mint: https://explorer.solana.com/address/${r.mint}${q}`, `    pump: https://pump.fun/coin/${r.mint}`, ...tx].join("\n");
   });
   return lines.join("\n");
 }

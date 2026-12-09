@@ -1,13 +1,15 @@
 /**
- * Genesis on devnet: launches $HIVE (or reuses an existing one) and then every coin in
- * config/genesis-paired-tokens.json quoted in it, with a throwaway keypair. Same code path as the
- * /launch/genesis admin page (lib/genesis.ts); the page is what Pip uses on mainnet with his own wallet.
+ * Genesis on devnet: launches every coin in config/genesis-paired-tokens.json quoted in an EXISTING $HIVE (launched
+ * outside Hive, e.g. by Proxima on Pump.fun), with a throwaway keypair. Same code path as the /launch/genesis admin
+ * page (lib/genesis.ts); the page is what Pip uses on mainnet with his own wallet.
  *
- *   SOLANA_RPC_URL=<devnet> LAUNCH_WALLET=keys/throwaway.json NEXT_PUBLIC_HIVE_PROGRAM_ID=... \
- *   [HIVE_MINT=<existing $HIVE>] [APP_URL=http://localhost:3100] [GENESIS_CONFIG=../../config/genesis-paired-tokens.json] \
+ *   SOLANA_RPC_URL=<devnet> LAUNCH_WALLET=keys/throwaway.json NEXT_PUBLIC_HIVE_PROGRAM_ID=... HIVE_MINT=<$HIVE mint> \
+ *   [BUY_HIVE_SOL=0.1] [APP_URL=http://localhost:3100] [GENESIS_CONFIG=../../config/genesis-paired-tokens.json] \
  *   [GENESIS_STATE=.genesis-state.json] pnpm exec tsx scripts/genesis-launch.ts
  *
- * HIVE_MINT unset: launches a fresh $HIVE from the config's `hive` entry first.
+ * HIVE_MINT (or hive.mint in the config) is required. Before signing anything it checks $HIVE is a live Pump.fun coin
+ * that works as a quote token, that its creator fees already go 100% to the vault (scripts/hive-fee-share.ts sets that on
+ * devnet), and that the wallet holds enough $HIVE for the dev buys (BUY_HIVE_SOL opts in to buying it with SOL first).
  * GENESIS_METADATA_BASE (else NEXT_PUBLIC_APP_URL, else APP_URL) resolves relative metadata URIs.
  * APP_URL set: registers each paired coin via /api/launch/confirm.
  * Rerun with the same GENESIS_STATE to resume; finished steps are skipped. Devnet only (genesis hash check).
@@ -30,6 +32,7 @@ async function main() {
   const program = new PublicKey(need("NEXT_PUBLIC_HIVE_PROGRAM_ID"));
   const vault = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], program)[0];
   const config = parseGenesisConfig(JSON.parse(readFileSync(process.env.GENESIS_CONFIG ?? resolve(here, "../../../config/genesis-paired-tokens.json"), "utf8")));
+  const hiveMintStr = process.env.HIVE_MINT ?? config.hive.mint ?? (() => { throw new Error("HIVE_MINT is not set (and the config has no hive.mint)"); })();
   const statePath = process.env.GENESIS_STATE ?? resolve(here, "../.genesis-state.json");
   const app = process.env.APP_URL?.replace(/\/$/, "");
   const headers: Record<string, string> = process.env.VERCEL_BYPASS ? { "x-vercel-protection-bypass": process.env.VERCEL_BYPASS } : {};
@@ -42,7 +45,8 @@ async function main() {
     signer: { publicKey: wallet.publicKey, signAll: async (txs) => txs.map((t) => (t.sign([wallet]), t)) },
     config,
     vault,
-    existingHiveMint: process.env.HIVE_MINT ? new PublicKey(process.env.HIVE_MINT) : undefined,
+    hiveMint: new PublicKey(hiveMintStr),
+    buyHiveSol: process.env.BUY_HIVE_SOL || undefined,
     // Base for relative metadata URIs written on-chain (keep it the public site, not localhost).
     appUrl: process.env.GENESIS_METADATA_BASE ?? process.env.NEXT_PUBLIC_APP_URL ?? app,
     store: {
