@@ -1,7 +1,8 @@
 import { feeWallet } from "@hive/config";
 import Link from "next/link";
 import { explorerAccount, shortAddress } from "@hive/shared";
-import { cluster, env, isLive } from "@/lib/env";
+import { cluster, env } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { LogoMark } from "./Logo";
 
 function External({ href, children }: { href?: string; children: string }) {

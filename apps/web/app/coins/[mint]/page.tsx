@@ -9,7 +9,7 @@ import { PriceChart } from "@/components/PriceChart";
 import { eligibilityText } from "@/components/TokenTable";
 import { Empty, Figures, LoadError, Meter, PageHeader, Pill, Section, TokenAvatar, TxLink } from "@/components/ui";
 import { getToken } from "@/lib/data";
-import { isLive } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { launchedCoins } from "@/lib/featured";
 import { big, changeBps, compact, hive, marketCap, pct, TOKEN_DECIMALS, utc } from "@/lib/format";
 
@@ -42,7 +42,7 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
   if (res.state === "prelaunch") {
     return (
       <div className="shell pb-16 pt-36">
-        <Empty title="Token pages open at launch" body="Hive is in prelaunch, so no tokens are indexed yet. Once $HIVE is live, this address will show the token if its bonding curve is quoted in $HIVE." action={{ href: "/explore", label: "Back to Explore" }} />
+        <Empty title="This token is not in the index" body="The index is not recording this address yet. When it is, the page shows the token if its bonding curve is quoted in $HIVE." action={{ href: "/explore", label: "Back to Explore" }} />
         <p className="mt-6"><CopyAddress value={mint} full /></p>
       </div>
     );

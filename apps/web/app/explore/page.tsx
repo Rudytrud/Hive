@@ -5,7 +5,7 @@ import { FeaturedCoins } from "@/components/FeaturedCoins";
 import { TokenTable } from "@/components/TokenTable";
 import { Empty, LoadError, PageHeader } from "@/components/ui";
 import { listTokens } from "@/lib/data";
-import { isLive } from "@/lib/env";
+import { isLive } from "@/lib/server-status";
 import { launchedCoins, unseenLaunched, type LaunchedCoin } from "@/lib/featured";
 
 export const metadata: Metadata = { title: "Explore" };
@@ -70,7 +70,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           ) : (
             <Empty
               title="No tokens are paired to $HIVE yet"
-              body={isLive ? "Tokens show up here within about a minute of launching." : "This list fills in once $HIVE launches and token creation opens. No placeholder tokens are shown."}
+              body={isLive ? "Tokens show up here within about a minute of launching." : "Indexed tokens show up here once the index is recording. The coins launched with Hive are listed above when they are configured."}
               action={{ href: "/launch", label: isLive ? "Launch a token" : "See how launching will work" }}
             />
           )}

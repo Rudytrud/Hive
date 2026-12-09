@@ -7,7 +7,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ cycle: 
   const { cycle } = await params;
   if (!/^\d{1,12}$/.test(cycle)) return NextResponse.json({ error: "Cycle must be a number." }, { status: 400 });
   const res = await getSnapshot(Number(cycle));
-  if (res.state === "prelaunch") return NextResponse.json({ error: "No cycles exist yet. Hive is in prelaunch." }, { status: 404 });
+  if (res.state === "prelaunch") return NextResponse.json({ error: "No cycles are indexed yet." }, { status: 404 });
   if (res.state === "error") return NextResponse.json({ error: res.message }, { status: 503 });
   if (!res.data) return NextResponse.json({ error: `No snapshot is stored for cycle ${cycle}.` }, { status: 404 });
   return new NextResponse(res.data.canonicalJson, {

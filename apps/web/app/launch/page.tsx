@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LaunchForm } from "@/components/LaunchForm";
 import { PageHeader } from "@/components/ui";
-import { isLive, status } from "@/lib/env";
+import { isLive, status } from "@/lib/server-status";
 
 export const metadata: Metadata = { title: "Launch a token" };
 

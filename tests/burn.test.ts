@@ -1,7 +1,7 @@
 import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MAINNET_FEE_WALLET, feeWallet, readiness } from "@hive/config";
-import { budgetOf, pack, planBurn, spendable, type Job } from "../apps/web/lib/burn";
+import { budgetOf, pack, planBurn, pooledBudget, spendable, type Job } from "../apps/web/lib/burn";
 import { pairedShareholders } from "../apps/web/lib/genesis-config";
 import { feeWalletProblems } from "../apps/web/lib/genesis";
 
@@ -32,6 +32,12 @@ describe("burn split", () => {
     // Old 80/20 genesis coin where the fee wallet is the 80% creator: a quarter of what it receives (20% of the whole).
     expect(budgetOf("coin", 8000, 0n, 800n)).toEqual({ budgetSol: 0n, budgetHive: 200n });
     expect(budgetOf("coin", 10_000, -5000n, 0n)).toEqual({ budgetSol: 0n, budgetHive: 0n });
+  });
+  it("suggests the whole SOL vault and 20% of a shared $HIVE vault", () => {
+    expect(pooledBudget("sol", 1_000n, 2000)).toEqual({ budgetSol: 1000n, budgetHive: 0n });
+    expect(pooledBudget("hive", 1_000n, 2000)).toEqual({ budgetSol: 0n, budgetHive: 200n });
+    expect(pooledBudget("other", 1_000n, 2000)).toEqual({ budgetSol: 0n, budgetHive: 0n });
+    expect(pooledBudget("hive", -5n, 2000).budgetHive).toBe(0n);
   });
   it("keeps the SOL reserve", () => {
     expect(spendable(1_000n, 300n, null)).toBe(700n);
