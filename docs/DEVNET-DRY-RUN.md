@@ -44,3 +44,9 @@ What was run, what it proved, what it fixed, and what is still open. Throwaway d
 - **PumpSwap (graduated coins).** Not implemented in the keeper, and **not safe to enable in the program as written** (see the security review). On mainnet, once $HIVE graduates (about 85 SOL of buys), the flywheel stops buying $HIVE. Graduated targets get their $HIVE burned instead of being bought. **This is the biggest mainnet blocker.**
 - The Token-2022 transfer-fee and freeze-authority edge cases, and Pump's mayhem mode.
 - Long-running behaviour (days of cycles, RPC failover under load), and the site's launch flow signed by a real wallet.
+
+## Genesis launch rehearsal (Dec 2026)
+
+`apps/web/scripts/genesis-launch.ts` launches $HIVE (or reuses `HIVE_MINT`) and the coins in
+`config/genesis-paired-tokens.json`, quoted in $HIVE, on devnet with a throwaway key; see runbook 4b. Rerunning with the
+same `GENESIS_STATE` file creates nothing new. Results are in `docs/DEVNET-GENESIS-RUN.md`.
