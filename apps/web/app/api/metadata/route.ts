@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { loadServerEnv } from "@hive/config";
+import { count, gt } from "drizzle-orm";
+import { getDb, metadataBlobs } from "@hive/database";
 import { isLive } from "@/lib/env";
 import { imageProblem, launchSchema } from "@/lib/launch-schema";
 
@@ -15,13 +18,20 @@ function limited(ip: string, max = 6, windowMs = 60_000): boolean {
   hits.set(ip, recent);
   return recent.length > max;
 }
+const DB_IMAGE_MAX_BYTES = 512 * 1024;
+const DB_MAX_PER_HOUR = 60;
+const DB_MAX_TOTAL = 2_000;
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status });
 
-/** Uploads the image and the metadata JSON to IPFS through Pinata and returns the metadata URI. */
+/**
+ * Stores the image and the metadata JSON and returns the metadata URI: IPFS through Pinata in production, or this
+ * deployment's own database (METADATA_STORAGE=database) on devnet and previews.
+ */
 export async function POST(req: Request) {
   if (!isLive) return fail(403, "Launching is disabled while Hive is in prelaunch.");
   const env = loadServerEnv();
-  if (env.METADATA_STORAGE !== "pinata" || !env.PINATA_JWT) return fail(503, "Metadata storage is not configured on this deployment.");
+  const useDb = env.METADATA_STORAGE === "database" && !!env.DATABASE_URL;
+  if (!useDb && (env.METADATA_STORAGE !== "pinata" || !env.PINATA_JWT)) return fail(503, "Metadata storage is not configured on this deployment.");
   if (limited(req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown")) return fail(429, "Too many uploads. Wait a minute and try again.");
 
   let form: FormData;
@@ -37,6 +47,41 @@ export async function POST(req: Request) {
   const problem = imageProblem(file);
   if (problem || !file) return fail(400, problem ?? "Add an image for the token.");
 
+  const d = parsed.data;
+  const extra = {
+    showName: true,
+    createdOn: process.env.NEXT_PUBLIC_APP_URL ?? "Hive",
+    ...(d.website && { website: d.website }),
+    ...(d.x && { twitter: d.x }),
+    ...(d.telegram && { telegram: d.telegram }),
+  };
+
+  if (useDb) {
+    const db = getDb();
+    if (!db) return fail(503, "Metadata storage is not configured on this deployment.");
+    // Database storage is for devnet and previews. Bound what anonymous uploads can add: small images only, and a
+    // deployment-wide hourly and total row cap (the per-IP limiter above is per instance and best-effort).
+    if (file.size > DB_IMAGE_MAX_BYTES) return fail(400, "On this deployment images are limited to 512 KB. Use a smaller file.");
+    try {
+      const hourAgo = new Date(Date.now() - 3_600_000);
+      const [[recent], [total]] = await Promise.all([
+        db.select({ n: count() }).from(metadataBlobs).where(gt(metadataBlobs.createdAt, hourAgo)),
+        db.select({ n: count() }).from(metadataBlobs),
+      ]);
+      if (recent.n >= DB_MAX_PER_HOUR || total.n >= DB_MAX_TOTAL) return fail(429, "Uploads are paused on this deployment. Try again later.");
+      const id = randomUUID();
+      const origin = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || new URL(req.url).origin;
+      const imageUrl = `${origin}/api/metadata/${id}/image`;
+      const metadata = { name: d.name, symbol: d.symbol, description: d.description, image: imageUrl, ...extra };
+      const bytes = Buffer.from(await file.arrayBuffer());
+      await db.insert(metadataBlobs).values({ id, metadata, imageType: file.type, imageBase64: bytes.toString("base64") });
+      return NextResponse.json({ uri: `${origin}/api/metadata/${id}`, image: imageUrl });
+    } catch (err) {
+      console.error("[metadata]", err instanceof Error ? err.message : err);
+      return fail(502, "The image could not be stored. Nothing was sent to your wallet. Try again.");
+    }
+  }
+
   const auth = { Authorization: `Bearer ${env.PINATA_JWT}` };
   try {
     const up = new FormData();
@@ -44,18 +89,7 @@ export async function POST(req: Request) {
     const imgRes = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", { method: "POST", headers: auth, body: up });
     if (!imgRes.ok) throw new Error(`image upload ${imgRes.status}`);
     const imageCid = ((await imgRes.json()) as { IpfsHash: string }).IpfsHash;
-    const d = parsed.data;
-    const metadata = {
-      name: d.name,
-      symbol: d.symbol,
-      description: d.description,
-      image: `https://ipfs.io/ipfs/${imageCid}`,
-      showName: true,
-      createdOn: process.env.NEXT_PUBLIC_APP_URL ?? "Hive",
-      ...(d.website && { website: d.website }),
-      ...(d.x && { twitter: d.x }),
-      ...(d.telegram && { telegram: d.telegram }),
-    };
+    const metadata = { name: d.name, symbol: d.symbol, description: d.description, image: `https://ipfs.io/ipfs/${imageCid}`, ...extra };
     const metaRes = await fetch("https://api.pinata.cloud/pinning/pinJSONToIPFS", {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },

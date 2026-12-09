@@ -1,0 +1,25 @@
+# Security fixes: devnet run (Dec 7-8, 2026)
+
+Branch `security-fixes`, stacked on `devnet-dry-run`. Throwaway keys only. Nothing touched mainnet.
+
+## Public devnet (real cluster)
+
+- Program (sBPFv3 build, upgrade authority = throwaway deployer): [AprRNGg47MfMgFJ9b7b5GHiGfaRjCNHCm4iPsKSdvZRv](https://explorer.solana.com/address/AprRNGg47MfMgFJ9b7b5GHiGfaRjCNHCm4iPsKSdvZRv?cluster=devnet). Deploy tx: [5STV8LBa…](https://explorer.solana.com/tx/5STV8LBaRuDzrQX5EJYWcQNg8GXpt1zoCd87FQQjb4KyH6WxCB7QCP16PHAcAGygrHC8P4UGxLFAkvqoFvKgahiB?cluster=devnet)
+- Test $HIVE: [8yQuU5GB…](https://explorer.solana.com/address/8yQuU5GBetUpvqpSPjdyJGfnB5u9X9nzAhVxYKG1RXHG?cluster=devnet). Paired coins: [3EhHRopD…](https://explorer.solana.com/address/3EhHRopDsrQt8JJqvNHBuNUdQ3cSeJCbExS45bQxHrbw?cluster=devnet), [797RxADz…](https://explorer.solana.com/address/797RxADzAnK6REqdsgkmKs5WLvjuUCPbTnYekmsJL8Y1?cluster=devnet)
+- Vault PDA: [9prphjch…](https://explorer.solana.com/address/9prphjchRHLMqxtphc7nsDLadTK8y2Gd27qnWh8jVpdb?cluster=devnet). Lookup table: [D1VQFkRC…](https://explorer.solana.com/address/D1VQFkRCujVtYeFsk4cpL1sbpgV6u7WoTHc4gsjVwKkn?cluster=devnet)
+- initialize, signed by the upgrade authority: [udwhCQiK…](https://explorer.solana.com/tx/udwhCQiKr8wB1KdNMLRRTCMvtZUJmgNGF2ymZPVyozGW52bLXgCLsAKsMC1rZwpAZAaErZ8jLCAZEwHMW29j5GW?cluster=devnet)
+
+Cycle 0 (scripts/devnet.ts, curve route): commit [znKdSdJL](https://explorer.solana.com/tx/znKdSdJL3TeoAouH49GJ2KLqwsQTqppnPWxQ8Mb9BEU8GHNEMXNCcmcqEs1i3iedcGLZS8PURcvMg3pYCyYDai5?cluster=devnet), buy_hive main [4w1LQqdQ](https://explorer.solana.com/tx/4w1LQqdQZ83RZejuaWoi54vk6uBVu58BJULEWrQHWC18oAd9TVpKovnoUvxtxfASq2DbGoutKHW2gg5wxyZosSUs?cluster=devnet), buy_hive leg [2n2t1igd](https://explorer.solana.com/tx/2n2t1igdbAqZuZScumzdAdgVgo3JAy2ncro6RTJtQgspki9vZ3w3r5KBCkEhW6MSKdMMR2s28G2zrJs4xeSAKtvY?cluster=devnet), buy_target [9n8uQV3U](https://explorer.solana.com/tx/9n8uQV3U9wf8Fy1ydZWsZHd9enku3izg5gWNW92ewuV7hXDnEBk3uF8G5h4WXmqk7p1MdmeknH5TC173L3Q7A2e?cluster=devnet), burn_hive [3v6eUb3j](https://explorer.solana.com/tx/3v6eUb3jh7xQu4gDXN2gQmNzPQSqN5Ps9yVsH9V6dNk1zpC7hLsFrYqaKjVBgVTAWvNqky6Y96x4WssZvZvTodaA?cluster=devnet), burn_target [tTtZ5shoi](https://explorer.solana.com/tx/tTtZ5shoiGaK4YBMTMwimrebefRj27perwH3txwk6kbL3GgfZF6oQdCK7yEvudCpvCMBSdSis9EdacMDzRyAvic?cluster=devnet), finalize [2HpNiwDW](https://explorer.solana.com/tx/2HpNiwDWwHxNfr6uHB9E7epFBFDQThfVd6CSGKYrXY5SDpbG6y9MhjZkau3YwzEiPjNfyTrUg4G43f4uD4tJGCic?cluster=devnet).
+
+Then the real services ran against devnet (keeper `KEEPER_DRY_RUN=false`, indexer, Postgres): fee-sharing config to the vault, 5 throwaway buyers on 2 paired coins, and the keeper completed cycles 1 and 2 by itself (cycle 2 bought both ranked targets). Cycle 2: collect fees [af8TipBw](https://explorer.solana.com/tx/af8TipBwF45XaX9FNNEirjH6nFD9YD9wfeAyfjoRASvr2Jd1ZduePWKQk8PYTPHT5V4wif4WAfWksXENPPc3CKk?cluster=devnet), commit [3XV9szkX](https://explorer.solana.com/tx/3XV9szkXBfB2BvD8b2MMBF9HvTy1c3m8zYXrr9SLKF2LZryi2iTEXETEErrpasRkukxN3BMKuWZpsWnAVLQG1tSW?cluster=devnet), buy_target 0 [DPyKMhkJ](https://explorer.solana.com/tx/DPyKMhkJFTKVG2SUfyJd4UbUTAjfF5WZcNPEAAcitDSHVrGgaCA5zz6yJoa3Mcp8wN8DDktSDjhvZvBELYcZgHR?cluster=devnet), buy_target 1 [4PMCUZTN](https://explorer.solana.com/tx/4PMCUZTNfD3RBN2yEmCX2ks5RLx9fcxkK114PQjeLKt4xVn1Ag8x3SyiVZMv8TrSFXQFeNMqCD12WuATx7bZbC9T?cluster=devnet), burn_hive [33qGgZDG](https://explorer.solana.com/tx/33qGgZDGZUiwZSnoSKw4V6R1zoL4GGnEGbDSeTA7L5NwW2GTgTRtbALpRDXdchbHp5BYHeyHk7G3CK4XVvezhU5g?cluster=devnet), finalize [3KuuDRXV](https://explorer.solana.com/tx/3KuuDRXVUiQ3TcWvYZGz9PUP3mu8rigvhkMUYMTtXHeJ8MyDdFDejohmhnGeNjgFCP2yBM2crCZt2GNGXXhyaTrR?cluster=devnet).
+The indexer recorded 3 cycles, 9 trades, 11 buybacks, 7 burns, 10 treasury transactions. The site (local `next dev`) rendered /, /explore, /coins/[mint], /activity, /proof, /flywheel, /treasury, /launch with this data (HTTP 200).
+
+## PumpSwap route (devnet fork: real Pump + PumpSwap bytecode)
+
+Public devnet SOL was not enough to graduate two coins (about 4 SOL of wallet buys, while about 4 SOL remained). PumpSwap was therefore run on a surfpool fork of devnet that executes the real programs: both coins graduated, were migrated with Pump's permissionless `migrate_v2`, and the vault completed a full cycle through the canonical pools (`PUMPSWAP=1 scripts/devnet.ts`): commit with pool reserves, buy_hive main + leg via `buy_exact_quote_in_v2` (SOL wrapped inside the instruction), buy_target via the $HIVE-quoted pool, burns, finalize. Fork signatures are not on the public explorer.
+
+## Deploy notes
+
+- Devnet now only accepts **sBPFv3** for new deploys and upgrades (SIMD-0500). Agave 2.2's `--arch v3` output is rejected; build with a current toolchain: `scripts/build-release-v3.sh` (Agave 4.x). Mainnet will need the same once SIMD-0500 activates there.
+- Rent on devnet is now about 1.55 SOL for a 600 kB program (`--max-len 650000` used).
+- The keeper confirms by HTTP polling (no websocket needed).

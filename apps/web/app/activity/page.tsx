@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { ACTIVITY_LABEL, isBase58Address, type ActivityKind } from "@hive/shared";
 import { Empty, LoadError, PageHeader, TxLink } from "@/components/ui";
 import { listActivity } from "@/lib/data";
-import { isLive } from "@/lib/env";
-import { big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
+import { env, isLive } from "@/lib/env";
+import { assetLabel, big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Activity" };
 export const dynamic = "force-dynamic";
@@ -49,7 +49,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
                   {rows.map((r) => (
                     <tr key={`${r.kind}-${r.signature}`}>
                       <td>{ACTIVITY_LABEL[r.kind as ActivityKind] ?? r.kind}</td>
-                      <td>{r.asset === "SOL" ? "SOL" : r.symbol ? `$${r.symbol}` : "Token"}</td>
+                      <td>{assetLabel(r.asset, r.symbol, env.NEXT_PUBLIC_HIVE_MINT)}</td>
                       <td className="num text-right">{r.asset === "SOL" ? sol(big(r.amount) ?? 0n) : compact(big(r.amount) ?? 0n, TOKEN_DECIMALS)}</td>
                       <td className="num">{r.cycleId === null ? "–" : `#${r.cycleId}`}</td>
                       <td className="text-muted">{utc(r.blockTime)}</td>

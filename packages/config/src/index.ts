@@ -32,7 +32,7 @@ export const serverEnvSchema = publicEnvSchema.extend({
   SOLANA_RPC_FALLBACK_URLS: z.string().optional(),
   HELIUS_API_KEY: z.string().optional(),
   DATABASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
-  METADATA_STORAGE: z.enum(["pinata", "none"]).default("none"),
+  METADATA_STORAGE: z.enum(["pinata", "database", "none"]).default("none"),
   PINATA_JWT: z.string().optional(),
   PINATA_GATEWAY: z.string().default("https://gateway.pinata.cloud"),
 });
@@ -41,6 +41,10 @@ export type ServerEnv = z.infer<typeof serverEnvSchema>;
 export const keeperEnvSchema = serverEnvSchema.extend({
   /** Path to the keeper keypair file. Never the key itself, never committed. */
   KEEPER_KEYPAIR_PATH: z.string().optional(),
+  /** Hosted keeper only (serverless cron, no filesystem): the keeper key as a JSON byte array, stored as a secret env var. */
+  KEEPER_SECRET_KEY: z.string().optional(),
+  /** Shared secret the cron trigger sends as `Authorization: Bearer <CRON_SECRET>` to /api/cron/*. */
+  CRON_SECRET: z.string().optional(),
   KEEPER_DRY_RUN: bool.default(true),
   KEEPER_POLL_SECONDS: z.coerce.number().int().min(10).default(60),
   /** Smallest vault balance (lamports) that starts a cycle. UNRESOLVED default. */
@@ -52,6 +56,11 @@ export const keeperEnvSchema = serverEnvSchema.extend({
   MAX_SLIPPAGE_BPS: z.coerce.number().int().min(1).max(2000).default(300),
   ALERT_WEBHOOK_URL: optionalUrl,
   HEALTH_PORT: z.coerce.number().int().default(8787),
+  /** Optional address lookup table with the static accounts of buy transactions (keeps them under 1232 bytes). */
+  KEEPER_LOOKUP_TABLE: z.string().optional(),
+  /** Ranking overrides for devnet testing only. Unset = the documented defaults. */
+  RANKING_MIN_REAL_BUYERS: z.coerce.number().int().min(1).optional(),
+  RANKING_MIN_AGE_SLOTS: z.coerce.number().int().min(0).optional(),
 });
 export type KeeperEnv = z.infer<typeof keeperEnvSchema>;
 

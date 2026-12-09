@@ -6,7 +6,7 @@ import { isLive, status } from "@/lib/env";
 export const metadata: Metadata = { title: "Launch a token" };
 
 export default function Launch() {
-  const storage = process.env.METADATA_STORAGE === "pinata" && !!process.env.PINATA_JWT;
+  const storage = (process.env.METADATA_STORAGE === "pinata" && !!process.env.PINATA_JWT) || (process.env.METADATA_STORAGE === "database" && !!process.env.DATABASE_URL);
   const blockers = [...status.blockers, ...(isLive && !storage ? ["Metadata storage is not configured."] : [])];
   return (
     <>

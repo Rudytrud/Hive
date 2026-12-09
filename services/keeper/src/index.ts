@@ -28,6 +28,8 @@ export interface CycleView {
   childBought: bigint[];
   childBurned: bigint[];
   finalized: boolean;
+  /** How the cycle closed: settled by finalize_cycle, or abandoned by the admin after the timeout. */
+  outcome?: "open" | "settled" | "abandoned";
 }
 
 export type TxStatus = "confirmed" | "failed" | "unknown";
@@ -44,6 +46,14 @@ export interface ChainClient {
    * Returns the signature, or null when there was nothing to do.
    */
   collectFees(onSigned: OnSigned): Promise<string | null>;
+  /** False when $HIVE cannot be bought by the keeper (e.g. graduated to PumpSwap). Optional: assumed true. */
+  canBuyHive?(): Promise<boolean>;
+  /** False when a target's market cannot be bought now (curve complete, pool not migrated yet). Optional: assumed true. */
+  canBuyTarget?(mint: string): Promise<boolean>;
+  /** Records reference price samples (record_price) for these mints when due. Optional. Returns the mints sampled. */
+  recordPrices?(mints: string[]): Promise<string[]>;
+  /** Mints without enough fresh samples for commit_targets. Optional: assumed none. */
+  missingSamples?(mints: string[]): Promise<string[]>;
   commitTargets(snapshotHash: string, targets: string[], onSigned: OnSigned): Promise<string>;
   buyHive(cycleId: number, leg: number | "main", maxLamports: bigint, onSigned: OnSigned): Promise<string | null>;
   buyTarget(cycleId: number, index: number, maxHive: bigint, onSigned: OnSigned): Promise<string | null>;
@@ -68,6 +78,8 @@ export interface Store {
   saveSnapshot(cycleId: number, canonicalJson: string, result: RankingResult, config: RankingConfig): Promise<void>;
   getSnapshot(cycleId: number): Promise<{ canonicalJson: string; result: RankingResult } | null>;
   setCycleState(cycleId: number, state: CycleState, failure?: string): Promise<void>;
+  /** Forget a cycle's saved selection and its commit attempts (no commit landed), so it is re-ranked. Optional. */
+  discardSelection?(cycleId: number): Promise<void>;
 }
 
 export interface KeeperConfig {
@@ -79,6 +91,11 @@ export interface KeeperConfig {
   ranking: RankingConfig;
   maxAttempts: number;
   backoffMs: (attempt: number) => number;
+  /**
+   * How long a recorded signature may stay unknown to the cluster before it is treated as dropped.
+   * A blockhash is valid for 150 blocks (about 60-90 s), so after this long it can never land. Default 180 s.
+   */
+  unknownExpiryMs?: number;
 }
 
 export interface Deps {
@@ -88,6 +105,8 @@ export interface Deps {
   buildSnapshot: (takenAtSlot: number) => Promise<Snapshot>;
   log: (event: string, data?: Record<string, unknown>) => void;
   sleep: (ms: number) => Promise<void>;
+  /** The $HIVE mint, for reference price sampling. Optional (sampling is skipped without it). */
+  hiveMint?: string;
   /** Errors that must stop the process instead of being retried (used to model crashes in tests). */
   fatal?: (err: unknown) => boolean;
 }
@@ -113,6 +132,7 @@ export async function runStep(
   send: (onSigned: OnSigned) => Promise<string | null>,
 ): Promise<void> {
   const { store, chain, config, log, sleep } = deps;
+  let unknownWaitedMs = 0;
   for (;;) {
     const prev = await store.getExecution(cycleId, step);
     if (prev?.status === "confirmed") return;
@@ -126,8 +146,18 @@ export async function runStep(
         return;
       }
       if (st === "unknown") {
+        if (unknownWaitedMs >= (config.unknownExpiryMs ?? 180_000)) {
+          // Never seen by the cluster long after its blockhash expired (e.g. dropped, or never broadcast):
+          // it can no longer land, so it is safe to treat as failed and build a fresh transaction.
+          await store.putExecution({ ...prev, status: "failed", error: "signature never landed; blockhash expired" });
+          log("step.expired", { cycleId, step, signature: prev.signature });
+          unknownWaitedMs = 0;
+          continue;
+        }
         // Still in flight or the RPC cannot say. Wait; never resend on a guess.
-        await sleep(config.backoffMs(attempts || 1));
+        const ms = config.backoffMs(attempts || 1);
+        await sleep(ms);
+        unknownWaitedMs += ms;
         continue;
       }
       await store.putExecution({ ...prev, status: "failed", error: "transaction failed on chain" });
@@ -170,7 +200,8 @@ export type TickOutcome =
   | { kind: "paused" }
   | { kind: "waiting"; reason: string }
   | { kind: "dry_run"; targets: string[]; snapshotHash: string }
-  | { kind: "completed"; cycleId: number; targets: string[] };
+  | { kind: "completed"; cycleId: number; targets: string[] }
+  | { kind: "abandoned"; cycleId: number };
 
 /** One pass. Safe to call again at any point; it resumes whatever is open. */
 export async function tick(deps: Deps): Promise<TickOutcome> {
@@ -183,9 +214,22 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     // A crash right after finalize landed leaves local state behind the chain. Reconcile first.
     const prevId = vault.nextCycleId - 1;
     const prevFinalize = prevId >= 0 ? await store.getExecution(prevId, "finalize") : null;
+    // An abandoned cycle (admin abandon_cycle after the timeout) is closed but was never settled: record it
+    // as abandoned once, instead of reporting it as completed or leaving it stuck in a buying/failed state.
+    if (prevId >= 0 && (await store.getExecution(prevId, "abandoned"))?.status !== "confirmed") {
+      const prev = await chain.cycle(prevId);
+      if (prev?.outcome === "abandoned") {
+        // State first, marker last: a crash in between just repeats these idempotent writes next pass.
+        await store.setCycleState(prevId, "failed", "abandoned by admin after the cycle timeout");
+        if (prevFinalize && prevFinalize.status !== "confirmed") await store.putExecution({ ...prevFinalize, status: "failed", error: "cycle was abandoned" });
+        await store.putExecution({ cycleId: prevId, step: "abandoned", status: "confirmed", signature: null, attempts: 1, error: null });
+        log("cycle.abandoned", { cycleId: prevId });
+        return { kind: "abandoned", cycleId: prevId };
+      }
+    }
     if (prevFinalize && prevFinalize.status !== "confirmed") {
       const prev = await chain.cycle(prevId);
-      if (prev?.finalized) {
+      if (prev?.finalized && prev.outcome !== "abandoned") {
         await store.putExecution({ ...prevFinalize, status: "confirmed", error: null });
         await store.setCycleState(prevId, "accumulating");
         log("cycle.completed", { cycleId: prevId, targets: prev.targets, recovered: true });
@@ -198,6 +242,19 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     await runStep(deps, vault.nextCycleId, feeStep, (s) => (config.dryRun ? Promise.resolve(null) : chain.collectFees(s)));
     vault = await chain.vault();
 
+    // Reference price samples accumulate on every pass, before the balance/interval gates, so they are
+    // ready when the cycle opens. Candidates are the current ranking's targets plus $HIVE itself.
+    if (chain.recordPrices && !config.dryRun) {
+      try {
+        const candidates = rank(await deps.buildSnapshot(await chain.currentSlot()), config.ranking).targets;
+        const sampled = await chain.recordPrices([deps.hiveMint ?? "", ...candidates].filter(Boolean));
+        if (sampled.length > 0) log("prices.recorded", { mints: sampled });
+      } catch (err) {
+        if (deps.fatal?.(err)) throw err;
+        log("prices.error", { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
     if (vault.availableLamports < config.minVaultLamports) {
       return { kind: "waiting", reason: "Vault balance is below the cycle minimum." };
     }
@@ -205,12 +262,28 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
       return { kind: "waiting", reason: "Minimum time between cycles has not passed." };
     }
 
+    if (chain.canBuyHive && !(await chain.canBuyHive())) {
+      // Opening a cycle would only cost fees and rent: nothing could be bought.
+      return { kind: "waiting", reason: "$HIVE cannot be bought by the keeper (curve complete but not migrated to PumpSwap yet, or the PumpSwap route is disabled)." };
+    }
+
+    if (deps.hiveMint && chain.missingSamples && (await chain.missingSamples([deps.hiveMint])).length > 0) {
+      return { kind: "waiting", reason: "Collecting reference price samples for $HIVE." };
+    }
+
     cycleId = vault.nextCycleId;
     await store.setCycleState(cycleId, "ranking");
     let saved = await store.getSnapshot(cycleId);
     if (!saved) {
       const snapshot = await deps.buildSnapshot(await chain.currentSlot());
-      const result = rank(snapshot, config.ranking);
+      const ranked = rank(snapshot, config.ranking);
+      // Drop targets whose market cannot be bought right now before the selection is persisted:
+      // a graduated-but-unmigrated coin would otherwise make every commit retry fail.
+      // Targets without enough fresh price samples would make commit_targets fail (InsufficientSamples).
+      const unsampled = new Set(chain.missingSamples ? await chain.missingSamples(ranked.targets) : []);
+      const ready = await Promise.all(ranked.targets.map(async (t) => !unsampled.has(t) && (chain.canBuyTarget ? chain.canBuyTarget(t) : true)));
+      const result = { ...ranked, targets: ranked.targets.filter((_, i) => ready[i]) };
+      if (result.targets.length !== ranked.targets.length) log("ranking.skipped_unready", { cycleId, skipped: ranked.targets.filter((_, i) => !ready[i]) });
       await store.saveSnapshot(cycleId, canonicalize(snapshot), result, config.ranking);
       saved = { canonicalJson: canonicalize(snapshot), result };
       log("ranking.done", { cycleId, hash: result.snapshotHash, targets: result.targets });
@@ -220,7 +293,21 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     }
     await store.setCycleState(cycleId, "committing");
     const { snapshotHash, targets } = saved.result;
-    await runStep(deps, cycleId, "commit", (s) => chain.commitTargets(snapshotHash, targets, s));
+    try {
+      await runStep(deps, cycleId, "commit", (s) => chain.commitTargets(snapshotHash, targets, s));
+    } catch (err) {
+      if (deps.fatal?.(err)) throw err;
+      // runStep only gives up after resolving any recorded signature, so no commit landed. A market can
+      // fail commit checks (LowLiquidity, PriceMoved, InsufficientSamples) and recover later: drop this
+      // selection so the next pass re-ranks and retries instead of wedging on a stale snapshot.
+      const now = await chain.vault();
+      if (now.openCycleId === null && now.nextCycleId === cycleId && store.discardSelection) {
+        await store.discardSelection(cycleId);
+        log("commit.discarded", { cycleId, error: err instanceof Error ? err.message : String(err) });
+        return { kind: "waiting", reason: `Commit rejected; the selection will be re-ranked next pass: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400) };
+      }
+      throw err;
+    }
   }
 
   const id = cycleId;
@@ -232,12 +319,22 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
     const expected = allocate(cy.mainSolBudget + cy.slotSolBudget * 3n, cy.targets.length, config.allocation);
     if (expected.hive < cy.mainSolBudget) log("allocation.mismatch", { cycleId: id });
 
+    // A $HIVE buy that keeps failing (e.g. $HIVE graduated to PumpSwap, which the keeper cannot trade yet)
+    // must not wedge the cycle: its SOL simply stays in the vault, and burns and finalize still run.
+    const buyHiveLeg = async (step: string, run: (s: OnSigned) => Promise<string | null>) => {
+      try {
+        await runStep(deps, id, step, run);
+      } catch (err) {
+        if (deps.fatal?.(err)) throw err;
+        log("hive.unbuyable", { cycleId: id, step, error: err instanceof Error ? err.message : String(err) });
+      }
+    };
     const mainLeft = cy.mainSolBudget - cy.solSpentMain;
-    if (mainLeft > 0n) await runStep(deps, id, "buy_hive_main", (s) => chain.buyHive(id, "main", mainLeft, s));
+    if (mainLeft > 0n) await buyHiveLeg("buy_hive_main", (s) => chain.buyHive(id, "main", mainLeft, s));
 
     for (let i = 0; i < cy.targets.length; i++) {
       const left = cy.slotSolBudget - cy.solSpentTarget[i];
-      if (left > 0n) await runStep(deps, id, `buy_hive_leg_${i}`, (s) => chain.buyHive(id, i, left, s));
+      if (left > 0n) await buyHiveLeg(`buy_hive_leg_${i}`, (s) => chain.buyHive(id, i, left, s));
     }
     cy = await requireCycle(chain, id);
     for (let i = 0; i < cy.targets.length; i++) {
@@ -253,11 +350,26 @@ export async function tick(deps: Deps): Promise<TickOutcome> {
       }
     }
 
+    // A buy_target spends a little under its earmark (slippage headroom), so some $HIVE can be left
+    // earmarked. finalize_cycle requires every earmark to be zero: burn the leftovers with the main burn.
+    cy = await requireCycle(chain, id);
+    for (let i = 0; i < cy.targets.length; i++) {
+      if (cy.hiveForTarget[i] > 0n) await runStep(deps, id, `reassign_leftover_${i}`, (s) => chain.reassignToBurn(id, i, s));
+    }
+
     await store.setCycleState(id, "burning");
     cy = await requireCycle(chain, id);
-    if (cy.hiveToBurn > 0n) await runStep(deps, id, "burn_hive", (s) => chain.burnHive(id, s));
+    // Burns are re-checked against the chain: a step already confirmed in an earlier pass must not hide
+    // tokens that became burnable later (e.g. a leftover reassigned after a restart).
+    for (let round = 1; cy.hiveToBurn > 0n && round <= 3; round++) {
+      await runStep(deps, id, round === 1 ? "burn_hive" : `burn_hive_${round}`, (s) => chain.burnHive(id, s));
+      cy = await requireCycle(chain, id);
+    }
     for (let i = 0; i < cy.targets.length; i++) {
-      if (cy.childBought[i] > cy.childBurned[i]) await runStep(deps, id, `burn_target_${i}`, (s) => chain.burnTarget(id, i, s));
+      for (let round = 1; cy.childBought[i] > cy.childBurned[i] && round <= 3; round++) {
+        await runStep(deps, id, round === 1 ? `burn_target_${i}` : `burn_target_${i}_${round}`, (s) => chain.burnTarget(id, i, s));
+        cy = await requireCycle(chain, id);
+      }
     }
 
     await store.setCycleState(id, "finalizing");

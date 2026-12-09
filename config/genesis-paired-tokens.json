@@ -1,0 +1,30 @@
+{
+  "$comment": "Coins launched on the Hive Launchpad right after $HIVE exists (docs/MAINNET-LAUNCH-RUNBOOK.md step 4b). $HIVE itself is NOT launched here: Pip launches it with Proxima on Pump.fun (SOL-paired) and this config only names it. List any number of paired tokens. Names and tickers are final (Pip, Dec 8 2026). Images, descriptions and metadata URIs are PLACEHOLDERS (placeholderMetadata): replace them before mainnet; a mainnet run refuses while the flag is true. hive.creator and launchWallet are public addresses (Pip, Dec 9 2026): the same wallet created $HIVE on Proxima and launches BEE and HONEY and receives their 80% creator-fee share. A run on that network refuses to sign with any other wallet. Devnet tests use throwaway keys, never this one. A uri starting with / is resolved against the site URL at launch time. devBuyHive is in whole $HIVE (6 decimals allowed). treasuryShareBps is the share of the coin's creator fees routed to the Hive vault (2000 = 20%, same as a normal site launch).",
+  "hive": {
+    "mint": null,
+    "creator": {
+      "mainnet-beta": "73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw"
+    }
+  },
+  "launchWallet": {
+    "mainnet-beta": "73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw"
+  },
+  "pairedTokens": [
+    {
+      "name": "Bee",
+      "symbol": "BEE",
+      "uri": "/genesis/bee.json",
+      "devBuyHive": "0",
+      "treasuryShareBps": 2000,
+      "placeholderMetadata": true
+    },
+    {
+      "name": "Honey",
+      "symbol": "HONEY",
+      "uri": "/genesis/honey.json",
+      "devBuyHive": "0",
+      "treasuryShareBps": 2000,
+      "placeholderMetadata": true
+    }
+  ]
+}

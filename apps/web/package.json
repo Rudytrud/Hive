@@ -11,6 +11,8 @@
   "dependencies": {
     "@hive/config": "workspace:*",
     "@hive/database": "workspace:*",
+    "@hive/indexer": "workspace:*",
+    "@hive/keeper": "workspace:*",
     "@hive/ranking": "workspace:*",
     "@hive/shared": "workspace:*",
     "@pump-fun/pump-sdk": "4.3.1",

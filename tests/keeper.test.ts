@@ -123,7 +123,10 @@ class FakeChain implements ChainClient {
       this.vaultState.nextCycleId = id + 1;
     });
   }
+  /** $HIVE has graduated to PumpSwap: every $HIVE buy fails. */
+  hiveUnbuyable = false;
   async buyHive(id: number, leg: number | "main", max: bigint, s: OnSigned) {
+    if (this.hiveUnbuyable) throw new Error("has migrated to PumpSwap");
     return this.tx(`buyHive:${leg}`, s, () => {
       const c = this.cycles.get(id)!;
       if (leg === "main") {
@@ -138,13 +141,16 @@ class FakeChain implements ChainClient {
       this.vaultState.availableLamports -= max;
     });
   }
+  /** Like a real curve buy: spends only part of the earmark, leaving the rest earmarked. */
+  partialTargetBuys = false;
   async buyTarget(id: number, i: number, maxHive: bigint, s: OnSigned) {
     return this.tx(`buyTarget:${i}`, s, () => {
       if (this.unbuyable.has(i)) throw new Error("pool unavailable");
       const c = this.cycles.get(id)!;
       if (maxHive > c.hiveForTarget[i]) throw new Error("OverBudget");
-      c.hiveForTarget[i] -= maxHive;
-      c.childBought[i] += maxHive * 2n;
+      const spent = this.partialTargetBuys ? (maxHive * 95n) / 100n : maxHive;
+      c.hiveForTarget[i] -= spent;
+      c.childBought[i] += spent * 2n;
     });
   }
   async reassignToBurn(id: number, i: number, s: OnSigned) {
@@ -285,6 +291,45 @@ describe("keeper cycle", () => {
     expect(chain.sent).toContain("reassign:1");
   });
 
+  it("burns $HIVE left earmarked after a partial target buy, so the cycle can finalize", async () => {
+    const chain = new FakeChain();
+    chain.partialTargetBuys = true;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("completed");
+    const c = chain.cycles.get(0)!;
+    expect(c.finalized).toBe(true);
+    expect(c.hiveForTarget).toEqual([0n, 0n, 0n]);
+    expect(chain.sent.filter((x) => x.startsWith("reassign:")).length).toBe(3);
+  });
+
+  it("still finalizes when $HIVE cannot be bought, leaving the SOL in the vault", async () => {
+    const chain = new FakeChain();
+    chain.hiveUnbuyable = true;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("completed");
+    const c = chain.cycles.get(0)!;
+    expect(c.finalized).toBe(true);
+    expect(c.solSpentMain).toBe(0n);
+    expect(chain.vaultState.availableLamports).toBe(6_000n);
+  });
+
+  it("does not open a cycle while $HIVE cannot be bought", async () => {
+    const chain = new FakeChain();
+    (chain as unknown as { canBuyHive: () => Promise<boolean> }).canBuyHive = async () => false;
+    const out = await tick(deps(chain, new MemStore()));
+    expect(out.kind).toBe("waiting");
+    expect(chain.sent).not.toContain("commit");
+  });
+
+  it("skips targets whose market cannot be bought before persisting the selection", async () => {
+    const chain = new FakeChain();
+    (chain as unknown as { canBuyTarget: (m: string) => Promise<boolean> }).canBuyTarget = async (m) => m !== "C";
+    const store = new MemStore();
+    const out = await tick(deps(chain, store));
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["D", "B"] });
+    expect(store.snaps.get(0)!.result.targets).toEqual(["D", "B"]);
+  });
+
   it("reuses the stored snapshot so a restart commits the same ranking", async () => {
     const chain = new FakeChain();
     const store = new MemStore();
@@ -298,6 +343,79 @@ describe("keeper cycle", () => {
     const out = await tick(d);
     expect(out).toMatchObject({ kind: "completed", targets: ["D", "C", "B"] });
     expect(store.snaps.get(0)!.result.snapshotHash).toBe(first);
+  });
+});
+
+describe("abandoned cycles and reference prices", () => {
+  it("records an abandoned cycle as abandoned, not completed, and then opens the next one", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.failNext.set("finalize", 99);
+    await tick(deps(chain, store)).catch(() => {});
+    // The admin abandons the stuck cycle after its timeout.
+    const c = chain.cycles.get(0)!;
+    c.finalized = true;
+    c.outcome = "abandoned";
+    chain.vaultState.openCycleId = null;
+    chain.vaultState.lastCycleTs = chain.time - 7200;
+    chain.vaultState.availableLamports = 6_000n; // fees kept accruing
+    chain.failNext.clear();
+    const out = await tick(deps(chain, store));
+    expect(out).toEqual({ kind: "abandoned", cycleId: 0 });
+    expect((await store.getExecution(0, "finalize"))!.status).toBe("failed");
+    expect(store.states.at(-1)).toBe("failed");
+    expect(count(chain, "finalize")).toBe(0);
+    const next = await tick(deps(chain, store));
+    expect(next, JSON.stringify(next)).toMatchObject({ kind: "completed", cycleId: 1 });
+  });
+
+  it("still recovers a finalized (settled) cycle as completed", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.crashAfter = "finalize";
+    await tick(deps(chain, store)).catch(() => {});
+    chain.cycles.get(0)!.outcome = "settled";
+    expect(await tick(deps(chain, store))).toMatchObject({ kind: "completed", cycleId: 0 });
+  });
+
+  it("samples prices every pass and waits for $HIVE samples before opening a cycle", async () => {
+    const chain = new FakeChain();
+    const sampled: string[][] = [];
+    let ready = false;
+    Object.assign(chain, {
+      recordPrices: async (m: string[]) => (sampled.push(m), m),
+      missingSamples: async (m: string[]) => (ready ? [] : m),
+    });
+    const d = { ...deps(chain, new MemStore()), hiveMint: HIVE };
+    expect(await tick(d)).toMatchObject({ kind: "waiting", reason: expect.stringMatching(/price samples/) });
+    expect(sampled[0][0]).toBe(HIVE);
+    expect(sampled[0].slice(1).sort()).toEqual(["B", "C", "D"]);
+    expect(chain.sent).not.toContain("commit");
+    ready = true;
+    expect(await tick(d)).toMatchObject({ kind: "completed" });
+  });
+
+  it("discards a rejected selection so the next pass re-ranks instead of wedging", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    let discarded = 0;
+    Object.assign(store, { discardSelection: async (c: number) => (discarded++, store.snaps.delete(c), store.exec.delete(`${c}:commit`)) });
+    chain.failNext.set("commit", 99);
+    const out = await tick(deps(chain, store));
+    expect(out).toMatchObject({ kind: "waiting", reason: expect.stringMatching(/re-ranked/) });
+    expect(discarded).toBe(1);
+    chain.failNext.clear();
+    const d = deps(chain, store);
+    d.buildSnapshot = async () => snapshot(["X", "Y", "Z"]);
+    expect(await tick(d)).toMatchObject({ kind: "completed", cycleId: 0, targets: ["Z", "Y", "X"] });
+  });
+
+  it("drops targets without enough fresh samples instead of failing the commit", async () => {
+    const chain = new FakeChain();
+    Object.assign(chain, { recordPrices: async (m: string[]) => m, missingSamples: async (m: string[]) => m.filter((x) => x === "C") });
+    const store = new MemStore();
+    const out = await tick({ ...deps(chain, store), hiveMint: HIVE });
+    expect(out).toEqual({ kind: "completed", cycleId: 0, targets: ["D", "B"] });
   });
 });
 
@@ -325,6 +443,23 @@ describe("runStep", () => {
       calls++;
       await onSigned("second");
       return "second";
+    });
+    expect(calls).toBe(1);
+    expect((await store.getExecution(1, "x"))!.status).toBe("confirmed");
+  });
+});
+
+describe("runStep expiry", () => {
+  it("treats a signature the cluster never saw as failed once its blockhash must have expired", async () => {
+    const chain = new FakeChain();
+    const store = new MemStore();
+    chain.sigs.set("fresh", "confirmed");
+    await store.putExecution({ cycleId: 1, step: "x", status: "sent", signature: "never-broadcast", attempts: 1, error: null });
+    let calls = 0;
+    await runStep(deps(chain, store, { backoffMs: () => 60_000 }), 1, "x", async (onSigned) => {
+      calls++;
+      await onSigned("fresh");
+      return "fresh";
     });
     expect(calls).toBe(1);
     expect((await store.getExecution(1, "x"))!.status).toBe("confirmed");

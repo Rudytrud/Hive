@@ -5,7 +5,7 @@ import { SplitBar } from "@/components/SplitBar";
 import { Empty, Figures, LoadError, PageHeader, Section, TxLink } from "@/components/ui";
 import { getTreasuryTotals, getVaultLamports, listActivity } from "@/lib/data";
 import { env, isLive, PROTOCOL } from "@/lib/env";
-import { big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
+import { assetLabel, big, compact, sol, TOKEN_DECIMALS, utc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Treasury" };
 export const dynamic = "force-dynamic";
@@ -70,7 +70,7 @@ export default async function Treasury() {
                 {rows.map((r) => (
                   <tr key={`${r.kind}-${r.signature}`}>
                     <td>{ACTIVITY_LABEL[r.kind as ActivityKind] ?? r.kind}</td>
-                    <td>{r.asset === "SOL" ? "SOL" : r.symbol ? `$${r.symbol}` : "Token"}</td>
+                    <td>{assetLabel(r.asset, r.symbol, env.NEXT_PUBLIC_HIVE_MINT)}</td>
                     <td className="num text-right">{r.asset === "SOL" ? sol(big(r.amount) ?? 0n) : compact(big(r.amount) ?? 0n, TOKEN_DECIMALS)}</td>
                     <td className="text-muted">{utc(r.blockTime)}</td>
                     <td><TxLink signature={r.signature} /></td>

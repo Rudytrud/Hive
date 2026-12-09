@@ -1,12 +1,13 @@
-import { getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { creatorVaultPda, feeSharingConfigPda, getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { ComputeBudgetProgram, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
+import { pairedShareholders } from "./genesis-config";
 
 /**
  * Builds a real Pump.fun create_v2 for a coin quoted in $HIVE, using the official SDK.
  * Nothing here is simulated or mocked. STATUS: compiles against @pump-fun/pump-sdk 4.3.1;
- * not yet run against a cluster (see docs/RESEARCH.md, "Unverified").
+ * Run end to end on devnet by scripts/e2e-launch.ts (docs/DEVNET-RUN.md).
  */
 export class LaunchError extends Error {
   constructor(public code: "no_quote" | "insufficient_sol" | "insufficient_hive" | "simulation" | "too_large" | "rpc", message: string) {
@@ -17,6 +18,8 @@ export class LaunchError extends Error {
 export interface LaunchPlan {
   mint: Keypair;
   createTx: VersionedTransaction;
+  /** Set when create + first buy do not fit in one transaction: send it right after createTx confirms. */
+  buyTx?: VersionedTransaction;
   feeShareTx: VersionedTransaction;
   blockhash: string;
   lastValidBlockHeight: number;
@@ -24,6 +27,30 @@ export interface LaunchPlan {
   maxHiveCost: bigint;
   estimatedTokensOut: bigint;
   networkFeeLamports: bigint;
+}
+
+/**
+ * Fee-sharing setup for a fresh $HIVE-quoted coin: sweep (harmless when empty, required after a dev buy, else
+ * 6095 CreatorFeesNotSwept), create the sharing config, create the creator vault's $HIVE account, set the shares.
+ * DistributeCreatorFeesV2 (run inside updateFeeSharesV2) reads the curve creator vault's $HIVE account, which
+ * only exists after the first trade. Create it first, or a fresh coin's fee-share update fails (InvalidAccountData).
+ */
+export async function pairedFeeShareInstructions(a: { creator: PublicKey; mint: PublicKey; hiveMint: PublicKey; quoteTokenProgram: PublicKey; treasury: PublicKey; treasuryShareBps: number }): Promise<TransactionInstruction[]> {
+  const creatorVault = creatorVaultPda(feeSharingConfigPda(a.mint));
+  return [
+    await PUMP_SDK.sweepCreatorFeeInstruction({ payer: a.creator, mint: a.mint, creator: a.creator, quoteMint: a.hiveMint, quoteTokenProgram: a.quoteTokenProgram }),
+    await PUMP_SDK.createFeeSharingConfig({ creator: a.creator, mint: a.mint, pool: null }),
+    createAssociatedTokenAccountIdempotentInstruction(a.creator, getAssociatedTokenAddressSync(a.hiveMint, creatorVault, true, a.quoteTokenProgram), creatorVault, a.hiveMint, a.quoteTokenProgram),
+    await PUMP_SDK.updateFeeSharesV2({
+      authority: a.creator,
+      mint: a.mint,
+      currentShareholders: [a.creator],
+      newShareholders: pairedShareholders(a.creator, a.treasury, a.treasuryShareBps),
+      quoteMint: a.hiveMint,
+      quoteTokenProgram: a.quoteTokenProgram,
+      bondingCurveComplete: false,
+    }),
+  ];
 }
 
 // Rent for the mint, curve and token accounts plus fees. An estimate shown before signing; the simulation is the real check.
@@ -40,6 +67,8 @@ export async function planLaunch(args: {
   uri: string;
   initialBuyHive: bigint;
   slippagePct?: number;
+  /** Reuse a mint keypair (genesis retries keep the same address, so a landed create is detected, not repeated). */
+  mint?: Keypair;
 }): Promise<LaunchPlan> {
   const { connection, creator, hiveMint, treasury, treasuryShareBps, name, symbol, uri, initialBuyHive } = args;
   const slippage = args.slippagePct ?? 3;
@@ -60,7 +89,7 @@ export async function planLaunch(args: {
     throw new LaunchError("insufficient_sol", "Your wallet needs about 0.035 SOL for account rent and network fees. Add SOL and try again.");
   }
 
-  const mint = Keypair.generate();
+  const mint = args.mint ?? Keypair.generate();
   const common = { mint: mint.publicKey, name, symbol, uri, creator, user: creator, mayhemMode: false, quoteMint: hiveMint, quoteTokenProgram, pumpQuote: pumpQuote.accounts };
   let createIxs: TransactionInstruction[];
   let estimatedTokensOut = 0n;
@@ -82,21 +111,7 @@ export async function planLaunch(args: {
   }
 
   // Second transaction: route a fixed share of this coin's creator fees to the Hive treasury.
-  const feeShareIxs = [
-    await PUMP_SDK.createFeeSharingConfig({ creator, mint: mint.publicKey, pool: null }),
-    await PUMP_SDK.updateFeeSharesV2({
-      authority: creator,
-      mint: mint.publicKey,
-      currentShareholders: [creator],
-      newShareholders: [
-        { address: creator, shareBps: 10_000 - treasuryShareBps },
-        { address: treasury, shareBps: treasuryShareBps },
-      ],
-      quoteMint: hiveMint,
-      quoteTokenProgram,
-      bondingCurveComplete: false,
-    }),
-  ];
+  const feeShareIxs = await pairedFeeShareInstructions({ creator, mint: mint.publicKey, hiveMint, quoteTokenProgram, treasury, treasuryShareBps });
 
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
   const build = (ixs: TransactionInstruction[], units: number) =>
@@ -104,13 +119,24 @@ export async function planLaunch(args: {
       new TransactionMessage({ payerKey: creator, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units }), ...ixs] }).compileToV0Message(),
     );
 
-  let createTx: VersionedTransaction;
-  let feeShareTx: VersionedTransaction;
-  try {
-    createTx = build(createIxs, 500_000);
-    feeShareTx = build(feeShareIxs, 300_000);
-    if (createTx.serialize().length > 1232 || feeShareTx.serialize().length > 1232) throw new Error("over 1232 bytes");
-  } catch {
+  const fits = (t: VersionedTransaction) => {
+    try {
+      return t.serialize().length <= 1232;
+    } catch {
+      return false; // web3.js throws while encoding an oversized message
+    }
+  };
+  let createTx = build(createIxs, 500_000);
+  let buyTx: VersionedTransaction | undefined;
+  const feeShareTx = build(feeShareIxs, 300_000);
+  if (!fits(createTx) && initialBuyHive > 0n) {
+    // create_v2 + ATA + buy_v2 of a $HIVE-quoted coin reference ~35 accounts, over the 1232-byte limit without a
+    // lookup table (found on devnet). Send the create first, then the first buy as its own transaction.
+    const createIdx = createIxs.findIndex((i) => i.programId.equals(PUMP_PROGRAM_ID));
+    createTx = build([createIxs[createIdx]], 300_000);
+    buyTx = build(createIxs.filter((_, n) => n !== createIdx), 400_000);
+  }
+  if (!fits(createTx) || !fits(feeShareTx) || (buyTx && !fits(buyTx))) {
     throw new LaunchError("too_large", "This launch does not fit in one Solana transaction. It needs an address lookup table, which is not set up yet.");
   }
 
@@ -122,5 +148,5 @@ export async function planLaunch(args: {
   const fee = await connection.getFeeForMessage(createTx.message, "confirmed");
 
   createTx.sign([mint]);
-  return { mint, createTx, feeShareTx, blockhash, lastValidBlockHeight, maxHiveCost, estimatedTokensOut, networkFeeLamports: BigInt(fee.value ?? 5000) * 2n };
+  return { mint, createTx, buyTx, feeShareTx, blockhash, lastValidBlockHeight, maxHiveCost, estimatedTokensOut, networkFeeLamports: BigInt(fee.value ?? 5000) * (buyTx ? 3n : 2n) };
 }

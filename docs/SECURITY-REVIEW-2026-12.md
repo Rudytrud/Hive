@@ -1,0 +1,89 @@
+# hive-vault security review: 2026-12-07
+
+This is a static review of `programs/hive-vault/src/lib.rs` at commit `00525ca`, made with an AI code reviewer and spot-checked by hand. It is **not an audit**. Get a professional audit before mainnet.
+
+Spot-checked against the code:
+- #1: `Initialize` has no authority constraint. Any signer can initialize first.
+- #4: Anchor discriminators are `sha256("global:buy_v2")[..8]`, so Pump `buy_v2` and PumpSwap `buy_v2` share one allowlist entry.
+- #5: `BurnHive` / `BurnTarget` constrain the token account by mint and authority, not to the canonical ATA.
+- #6: confirmed on the devnet fork, and fixed in the keeper (see DEVNET-DRY-RUN.md).
+
+Line numbers refer to `lib.rs` at `00525ca`.
+
+## Critical
+
+1. **The first initializer controls the treasury.** [lib.rs:46](../programs/hive-vault/src/lib.rs:46), [lib.rs:569](../programs/hive-vault/src/lib.rs:569), [lib.rs:429](../programs/hive-vault/src/lib.rs:429). During the gap between deployment and initialization, any signer can claim the singleton config PDA and choose the admin, keeper, mint, trade programs, and instruction allowlist. A hostile initializer can register an attacker-controlled executable that receives the vault PDA’s signer privilege when called. That puts existing and future treasury deposits at risk. The config’s `init` constraint protects it once initialized. **Fix:** Authenticate bootstrap against a pinned deployment authority or the verified loader upgrade authority. Pin the supported trade program IDs and verify the initialized config before directing fees or deposits to the vault.
+
+## High
+
+2. **`buy_target` can spend wrapped SOL outside the cycle cap.** [lib.rs:190](../programs/hive-vault/src/lib.rs:190), [lib.rs:281](../programs/hive-vault/src/lib.rs:281), [lib.rs:295](../programs/hive-vault/src/lib.rs:295), [lib.rs:698](../programs/hive-vault/src/lib.rs:698). The keeper can wrap vault SOL outside the cycle budget. A PumpSwap buy of the committed target from a wSOL-quoted pool can then increase the checked target ATA without debiting the native SOL PDA or the checked HIVE ATA. Both measured spends can be zero while the vault loses wSOL. Verifying a target’s HIVE pairing at commit time does not bind the pool used at execution. An attacker-controlled liquidity position can capture the proceeds of an adverse trade. **Fix:** Require the target trade’s quote mint to be HIVE, bind its input and output to the canonical vault ATAs, and validate the exact curve or pool. Keep PumpSwap disabled until that validation exists. [PumpSwap trade accounts and permissionless pools](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/PUMP_SWAP_TRADE_V2.md)
+
+3. **`buy_hive` can spend other vault tokens without charging their balances to the cycle.** [lib.rs:237](../programs/hive-vault/src/lib.rs:237), [lib.rs:246](../programs/hive-vault/src/lib.rs:246), [lib.rs:441](../programs/hive-vault/src/lib.rs:441), [lib.rs:687](../programs/hive-vault/src/lib.rs:687). The CPI can access writable token accounts owned by the vault PDA. The handler measures native SOL plus one optional wSOL account and requires a positive HIVE delta. A PumpSwap purchase funded from an omitted wSOL account, or from a different vault token account in a pool quoted in that token, can deliver HIVE while the recorded SOL spend stays zero. Spending target inventory this way can also leave the cycle short of tokens it must burn before finalization. **Fix:** Require the vault PDA in the buyer role, the canonical vault HIVE ATA in the output role, and the native vault or a single canonical, measured wSOL ATA in the payment role. Validate the complete forwarded account list and enforce the native rent floor after the CPI. [lib.rs:375](../programs/hive-vault/src/lib.rs:375), [PumpSwap trade accounts](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/PUMP_SWAP_TRADE_V2.md)
+
+4. **The discriminator allowlist is shared across programs and does not enforce buy semantics.** [lib.rs:67](../programs/hive-vault/src/lib.rs:67), [lib.rs:429](../programs/hive-vault/src/lib.rs:429), [lib.rs:500](../programs/hive-vault/src/lib.rs:500), [services/keeper/scripts/devnet.ts:125](../services/keeper/scripts/devnet.ts:125). Approving Pump’s `buy_v2` also admits PumpSwap’s `buy_v2`, which has the same discriminator and a different account layout. This is enough to reach the PumpSwap paths above even though the keeper client builds curve buys only. Governance can also authorize any nonzero discriminator. The keeper alone cannot add a discriminator, and an admitted instruction still has to pass the vault’s post-CPI checks. **Fix:** Hard-code supported `(program ID, discriminator)` pairs and give each pair a typed account and argument validator. Let governance disable individual routes. [Pump Bonding Curve Buy V2](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/BUY.md), [PumpSwap Buy V2](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/PUMP_SWAP_TRADE_V2.md)
+
+## Medium
+
+5. **Target burn credit can be earned before the purchase or from a substitute account.** [lib.rs:352](../programs/hive-vault/src/lib.rs:352), [lib.rs:375](../programs/hive-vault/src/lib.rs:375), [lib.rs:743](../programs/hive-vault/src/lib.rs:743), [lib.rs:763](../programs/hive-vault/src/lib.rs:763). Anyone can fund a separate token account for the committed mint with the vault PDA as its authority and burn that balance for cycle credit. If that credit covers a later purchase, finalization can succeed while the purchased tokens remain in the canonical ATA. The burn really reduces mint supply, but it does not prove that cycle inventory was cleared. `burn_hive` likewise accepts a substitute source and can clear the HIVE liability while leaving HIVE in its canonical ATA. **Fix:** Bind both burns to the same canonical accounts used for purchases. For targets, burn exactly the outstanding tracked quantity and reject a burn when that quantity is zero. Handle unsolicited balances separately.
+
+6. **A successful partial target fill can leave the keeper unable to finalize.** [chain.ts:236](../services/keeper/src/chain.ts:236), [lib.rs:307](../programs/hive-vault/src/lib.rs:307), [lib.rs:375](../programs/hive-vault/src/lib.rs:375), [index.ts:118](../services/keeper/src/index.ts:118), [index.ts:243](../services/keeper/src/index.ts:243). The keeper quotes below the earmark to leave room for slippage. If the buy succeeds and spends less than the earmark, the program leaves a remainder in `hive_for_target`. The keeper reassigns only on failure, and recovery skips the confirmed buy step. Finalization keeps failing until someone explicitly reassigns and burns the remainder. **Fix:** Reload each target’s earmark after its buy resolves. Persist and execute an idempotent reassignment step for any remainder before the HIVE burn.
+
+7. **Permissionless finalization can preempt the keeper before any trade.** [lib.rs:159](../programs/hive-vault/src/lib.rs:159), [lib.rs:331](../programs/hive-vault/src/lib.rs:331), [lib.rs:375](../programs/hive-vault/src/lib.rs:375), [chain.ts:186](../services/keeper/src/chain.ts:186). With SOL available and no HIVE in the vault, a fresh cycle has zero burn liabilities. Any caller can finalize it between the keeper’s separate commit and buy transactions, resetting the cadence timer. The same risk exists when the only initial liability is HIVE that anyone can burn immediately. **Fix:** Let the keeper finalize before the timeout and allow permissionless finalization after the timeout, or require an explicit transition out of the buying phase.
+
+8. **The timeout cannot recover a cycle with an unfulfillable burn liability.** [lib.rs:78](../programs/hive-vault/src/lib.rs:78), [lib.rs:315](../programs/hive-vault/src/lib.rs:315), [lib.rs:375](../programs/hive-vault/src/lib.rs:375), [lib.rs:576](../programs/hive-vault/src/lib.rs:576). A target balance that goes missing after purchase, including through finding 3, can leave `child_burned < child_bought` with insufficient tokens to close the gap. A configured HIVE mint with a live freeze authority can also make its burn liability impossible to settle. Timeout only moves the HIVE earmarks. The open cycle then blocks both new cycles and application of a replacement keeper. **Fix:** Reject unsupported mint authorities and extensions, prevent untracked debits, and add a timelocked recovery path that records any unrecoverable shortfall without crediting it as a burn. [SPL Token burn checks](https://raw.githubusercontent.com/solana-program/token/main/program/src/processor.rs)
+
+9. **Slippage guards enforce the keeper’s stated minimum, which can be zero.** [lib.rs:246](../programs/hive-vault/src/lib.rs:246), [lib.rs:298](../programs/hive-vault/src/lib.rs:298), [chain.ts:206](../services/keeper/src/chain.ts:206), [docs/SECURITY.md:29](../docs/SECURITY.md:29). A compromised keeper can accept a negligible positive output and a severely adverse price, including against liquidity it controls. The SDK quote helps the honest keeper. The program has no independent price floor. **Fix:** Enforce a maximum deviation from an independently validated price or TWAP and a liquidity threshold. For markets without a reliable reference, enforce a smaller on-chain exposure limit and document the remaining keeper trust.
+
+## Low
+
+10. **`unwrap_sol` requires the keeper despite being documented as permissionless.** [lib.rs:210](../programs/hive-vault/src/lib.rs:210), [lib.rs:647](../programs/hive-vault/src/lib.rs:647). If the keeper is unavailable while funds are wrapped, the guardian and admin cannot unwrap them directly. Recovery depends on the keeper returning or a keeper replacement taking effect, which also requires the open cycle to clear. **Fix:** Give `unwrap_sol` its own account context. Keep the destination fixed to the vault PDA and validate the canonical wSOL account and its token program.
+
+**CPI conclusions.** With the genuine Pump `buy_v2`, the documented output is the buyer’s associated token account and the fee recipients are constrained. Substituting an attacker-owned output account alone would also leave the vault’s checked ATA without the positive delta required for success. I found no code-backed path for that direct substitution or for naming an arbitrary SOL fee recipient under the genuine Pump configuration. The confirmed risks are the bootstrap takeover, the unbound PumpSwap payment routes, and the shared discriminator allowlist. The keeper cannot call System or SPL Token directly through the forwarder when the configured trade program IDs are genuine. [lib.rs:246](../programs/hive-vault/src/lib.rs:246), [lib.rs:429](../programs/hive-vault/src/lib.rs:429), [Pump Buy V2 account and fee rules](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/BUY.md)
+
+The PDA seeds and stored bumps bind the singleton config, vault, and indexed cycles. With a 5,000 bps HIVE allocation and three slots, `split` divides the ecosystem share evenly using integer arithmetic and assigns the remainder to HIVE. Empty slots follow the configured carry policy, and the resulting allocation stays within the committed budget. The guardian/admin pause and two-step admin acceptance checks match the documented roles. Loader upgrade authority can replace those checks, as the security document states. [lib.rs:93](../programs/hive-vault/src/lib.rs:93), [lib.rs:398](../programs/hive-vault/src/lib.rs:398), [lib.rs:622](../programs/hive-vault/src/lib.rs:622), [docs/SECURITY.md:22](../docs/SECURITY.md:22)
+
+This was a static review of the working tree and the pinned Pump SDK IDLs, cross-checked against Pump’s public documentation. I did not run cluster transactions or modify files.
+## Fix status
+
+| Finding | Status |
+| --- | --- |
+| 1. Initialization | The singleton initializer must sign as the upgrade authority recorded in the vault program's linked ProgramData. Initialization rejects HIVE mint freeze authority and the Token-2022 extensions listed below. |
+| 2. Wrapped SOL cap | Both buys require the canonical legacy SPL wSOL ATA and measure native SOL plus its token balance. PumpSwap HIVE buys wrap exactly the exact-in quote amount (`buy_exact_quote_in_v2` arg 0, which must be <= the per-call maximum) inside the instruction. Target buys debit the HIVE earmark and reject wSOL loss. Native SOL may cover two newly created canonical Pump fee-recipient ATAs, capped at the rent-exempt minimum for a standard token account per ATA and charged to the target leg's SOL limit. |
+| 3. Other vault tokens | Both routes bind the user, base and quote mints, canonical user ATAs, and canonical market. The vault appears once and signs only in the user role. Buys check output deltas and preserve the vault's native rent floor. |
+| 4. Route allowlist | The program accepts two fixed program and discriminator pairs, each with fixed data and account lengths. Curve completion determines route eligibility and governance can disable PumpSwap. |
+| 5. Burns | Both burns require the canonical vault account for the mint and token program. Target burn credit equals the outstanding tracked purchase. Excess child tokens remain in the vault. |
+| 6. Partial fills | The existing keeper fix handles unspent earmarks. The on-chain reassignment path remains available to the keeper and becomes permissionless at timeout. |
+| 7. Early finalization | Only the keeper can finalize before the timeout. After timeout, any signer can finalize a settled cycle. |
+| 8. Unrecoverable cycles | After timeout, the admin can abandon a cycle. The event records outstanding HIVE and child liabilities. Abandonment moves no funds and credits no burns. Later cycles can earmark the remaining HIVE again. Child tokens left by an abandoned cycle stay in the vault outside later cycles' burn accounting. |
+| 9. Price protection | Commits snapshot effective reserves from canonical markets. Buys limit upward spot-price movement and require output based on live reserves and measured input. The commit snapshot is a market spot observation. The keeper still controls commit timing, and these guards provide no independent oracle or TWAP. |
+| 10. Unwrap | Any caller can close the canonical wSOL ATA to the vault, including while a cycle is open or the vault is paused. |
+
+Mint validation rejects freeze authorities and the Token-2022 extensions PermanentDelegate, TransferHook, TransferFeeConfig, NonTransferable, and DefaultAccountState.
+
+Commit accounts are ordered HIVE first, then the targets in instruction order. Supply the mint and its Pump curve for each asset. Immediately after a completed curve, supply the canonical PumpSwap pool and its recorded base and quote token accounts. Each buy also receives the Pump curve separately to verify completion, including when the CPI uses PumpSwap.
+
+Config, PendingConfig, and Cycle use new serialized layouts. Existing accounts require migration or fresh initialization under a new deployment before these instructions can use the new state. The keeper offsets for the new layouts are published in the spec's `offsets.txt`.
+
+## Changes after the devnet fork run and the Codex re-review (Dec 2026)
+
+Found by running against the real Pump / PumpSwap bytecode on a devnet fork:
+
+- **Own fills tripped the price-move guard.** On a thin curve the vault's main-leg buy moved the price past `max_price_move_bps`, so the next leg failed with `PriceMoved`. The cycle reference now advances by each own fill (`advance_ref`), so the guard measures only movement made by others. Test: `own_fills_advance_the_price_reference`.
+- **`sync_native` needs SPL Token in the transaction.** Target buys of Token-2022 coins failed with `MissingAccount`. `BuyHive`/`BuyTarget` now take a typed `token_program` (SPL Token).
+- **Wrapping the whole cap starved native rent.** PumpSwap bills the buyer native rent (volume accumulator). The program now wraps only the exact-in amount; rent still counts against `max_sol`.
+- **Transactions over 1232 bytes.** Buys need an address lookup table (`KEEPER_LOOKUP_TABLE`); the devnet script creates one.
+
+Codex re-review (read-only, commit 0692e5f) confirmed findings 1-8 and 10 fixed and 9 partially fixed. New items and status:
+
+| Severity | Item | Status |
+| --- | --- | --- |
+| High | In-place upgrade of an initialized vault breaks on the new layouts | Not applicable yet (never deployed to mainnet). Deploy fresh. A migration instruction is required before any future layout change to a live vault. |
+| Medium | Price guards still trust a spot observation of the execution market | Residual. Caps bound exposure. Before mainnet consider a TWAP/oracle reference, minimum liquidity and max price impact. |
+| Medium | Negative PumpSwap virtual quote reserves were clamped to 0 | Fixed: signed sum, must be > 0. Test `swap_reference_applies_negative_virtual_reserves`. |
+| Medium | Permissionless `unwrap_sol` could close the wSOL ATA between keeper txs | Fixed: keeper recreates it idempotently inside each buy transaction. |
+| Medium | No SPL Token account for `sync_native` | Fixed (see above). |
+| Medium | A graduated-but-unmigrated target stalls commit retries | Fixed: keeper drops unready targets before persisting the selection (`canBuyTarget`). Keeper test added. |
+| Medium | Keeper treats an abandoned cycle as finalized | Open. Only the admin can abandon (the keeper never does); add a distinct on-chain outcome before mainnet. |
+| Low | Token-2022 fee-ATA rent allowance sized for 165-byte accounts | Open (Token-2022 ATAs are larger; buy fails safe, keeper prefunds these ATAs). |
+| Low | Dust-order rounding in the fill check | Open (fails toward accepting 1 base unit on 2-unit orders; budgets make it immaterial). |
+| Low | PumpSwap preflight: cashback pools / buyback ATA | Open (buy fails safe in simulation). |
