@@ -14,6 +14,8 @@
       "name": "Bee",
       "symbol": "BEE",
       "uri": "https://hivelaunch.fun/genesis/bee.json",
+      "image": "/genesis/bee.png",
+      "mint": "3YsyhXbTPZV9nZcftdYHfRisGQBohc2vXbJQu4uwpump",
       "treasuryShareBps": 2000,
       "devBuySol": "0.5"
     },
@@ -21,6 +23,8 @@
       "name": "Honey",
       "symbol": "HONEY",
       "uri": "https://hivelaunch.fun/genesis/honey.json",
+      "image": "/genesis/honey.png",
+      "mint": "CGmW7SEMccuRshtnHT1E3uCu73uCWN4GfNmV7o5bpump",
       "treasuryShareBps": 2000,
       "devBuySol": "0.5"
     }

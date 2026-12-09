@@ -3,12 +3,12 @@
 import { useState } from "react";
 import { shortAddress } from "@hive/shared";
 
-export function CopyAddress({ value, full = false }: { value: string; full?: boolean }) {
+export function CopyAddress({ value, full = false, className = "" }: { value: string; full?: boolean; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
-      className="num inline-flex min-h-8 max-w-full min-w-0 items-center gap-2 font-mono text-[0.8125rem] text-muted transition-colors hover:text-ink"
+      className={`num inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 font-mono text-[0.8125rem] text-muted transition-colors hover:text-ink ${className}`}
       aria-label={copied ? "Address copied" : `Copy address ${value}`}
       onClick={async () => {
         try {

@@ -14,6 +14,8 @@ const uri = z
   .max(200)
   .refine((u) => u.startsWith("/") || /^https:\/\//.test(u), "an https:// URL or a path starting with / (resolved against the site URL)");
 
+const address = z.string().refine((v) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v), "a base58 address");
+
 export const pairedTokenSchema = z.object({
   name: z.string().trim().min(1).max(32),
   symbol: z.string().trim().min(1).max(10).regex(/^[A-Za-z0-9]+$/, "letters and digits only"),
@@ -28,9 +30,12 @@ export const pairedTokenSchema = z.object({
   /** Share of this coin's creator fees routed to the Hive vault, in basis points. */
   treasuryShareBps: z.number().int().min(0).max(10_000).default(2000),
   placeholderMetadata: z.boolean().optional(),
+  /** Mainnet mint, once the coin exists. Launch still creates from a fresh key when this is absent. */
+  mint: address.optional(),
+  /** Site image under apps/web/public, for example /genesis/bee.png. */
+  image: z.string().regex(/^\/genesis\/[a-z0-9]+\.png$/, "a /genesis/*.png path").optional(),
 });
 
-const address = z.string().refine((v) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v), "a base58 address");
 const perNetwork = z.object({ "mainnet-beta": address.optional(), devnet: address.optional() }).strict();
 
 export const genesisConfigSchema = z

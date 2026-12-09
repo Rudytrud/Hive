@@ -21,7 +21,7 @@ const short = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
  * Owner-only buyback and burn (see lib/burn.ts). Everything is built in the browser for the connected wallet, which must be
  * the fee wallet; the page holds no key and the server only serves the (public) ranking.
  */
-export function BurnPanel({ network, hiveMint, feeWallet, treasuryShareBps }: { network: string; hiveMint: string | null; feeWallet: string | null; treasuryShareBps: number }) {
+export function BurnPanel({ network, hiveMint, feeWallet, treasuryShareBps, genesisCoins = [] }: { network: string; hiveMint: string | null; feeWallet: string | null; treasuryShareBps: number; genesisCoins?: { mint: string; symbol: string }[] }) {
   const { connection } = useConnection();
   const { publicKey, signAllTransactions } = useWallet();
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,10 +72,12 @@ export function BurnPanel({ network, hiveMint, feeWallet, treasuryShareBps }: { 
       setRanking(r);
       const lab: Record<string, string> = { [hiveMint!]: "$HIVE" };
       const coins = new Map<string, string>();
-      // Genesis coins from the record the genesis page keeps in this browser (works before the index has them).
+      // Configured genesis mints (BEE, HONEY) count even when this browser never ran the launch.
+      for (const c of genesisCoins) if (c.mint !== hiveMint) coins.set(c.mint, c.symbol);
+      // Plus any extra coins from the record the genesis page keeps in this browser.
       try {
         const st = JSON.parse(localStorage.getItem(`hive-genesis:${network}:${publicKey!.toBase58()}`) ?? "null") as { coins?: Record<string, { mint: string; symbol: string }> } | null;
-        for (const c of Object.values(st?.coins ?? {})) coins.set(c.mint, c.symbol);
+        for (const c of Object.values(st?.coins ?? {})) if (c.mint !== hiveMint && !coins.has(c.mint)) coins.set(c.mint, c.symbol);
       } catch {}
       if (r.available) for (const c of r.coins) coins.set(c.mint, c.symbol ?? coins.get(c.mint) ?? short(c.mint));
       for (const [m, s] of coins) lab[m] = `$${s.replace(/^\$/, "")}`;

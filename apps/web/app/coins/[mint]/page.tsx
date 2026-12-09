@@ -4,18 +4,21 @@ import { notFound } from "next/navigation";
 import { REASON_TEXT, type IneligibleReason } from "@hive/ranking";
 import { isBase58Address } from "@hive/shared";
 import { CopyAddress } from "@/components/CopyAddress";
+import { FeaturedCoins } from "@/components/FeaturedCoins";
 import { PriceChart } from "@/components/PriceChart";
 import { eligibilityText } from "@/components/TokenTable";
-import { Empty, Figures, LoadError, Meter, Pill, Section, TokenAvatar, TxLink } from "@/components/ui";
+import { Empty, Figures, LoadError, Meter, PageHeader, Pill, Section, TokenAvatar, TxLink } from "@/components/ui";
 import { getToken } from "@/lib/data";
 import { isLive } from "@/lib/env";
+import { launchedCoins } from "@/lib/featured";
 import { big, changeBps, compact, hive, marketCap, pct, TOKEN_DECIMALS, utc } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ mint: string }> }): Promise<Metadata> {
   const { mint } = await params;
-  return { title: `Token ${mint.slice(0, 6)}` };
+  const known = launchedCoins().find((c) => c.mint === mint);
+  return { title: known ? `${known.name} ($${known.symbol})` : `Token ${mint.slice(0, 6)}` };
 }
 
 const safeUrl = (u: string | null) => (u && /^https:\/\//i.test(u) ? u : null);
@@ -24,6 +27,17 @@ export default async function Coin({ params }: { params: Promise<{ mint: string 
   const { mint } = await params;
   if (!isBase58Address(mint)) notFound();
   const res = await getToken(mint);
+  const known = launchedCoins().find((c) => c.mint === mint);
+  if (known && (res.state === "prelaunch" || (res.state === "ok" && !res.data))) {
+    return (
+      <>
+        <PageHeader title={`${known.name} ($${known.symbol})`} lede="Launched with Hive. Market figures appear here once the index is recording this coin." />
+        <div className="shell pb-16">
+          <FeaturedCoins coins={[known]} />
+        </div>
+      </>
+    );
+  }
 
   if (res.state === "prelaunch") {
     return (

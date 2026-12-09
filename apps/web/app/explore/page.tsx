@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { TokenSort } from "@hive/database";
+import { FeaturedCoins } from "@/components/FeaturedCoins";
 import { TokenTable } from "@/components/TokenTable";
 import { Empty, LoadError, PageHeader } from "@/components/ui";
 import { listTokens } from "@/lib/data";
 import { isLive } from "@/lib/env";
+import { launchedCoins, unseenLaunched, type LaunchedCoin } from "@/lib/featured";
 
 export const metadata: Metadata = { title: "Explore" };
 export const dynamic = "force-dynamic";
@@ -29,6 +31,10 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
   const tokens = await listTokens({ q, sort, eligibility });
   const rows = tokens.state === "ok" ? tokens.data : [];
   const filtered = q !== "" || eligibility !== "all";
+  const qLower = q.trim().toLowerCase();
+  const featured = eligibility === "all"
+    ? unseenLaunched(launchedCoins(), rows.map((t) => t.mint)).filter((c) => matchesLaunch(c, qLower))
+    : [];
 
   return (
     <>
@@ -49,29 +55,32 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           <button type="submit" className="btn btn-quiet">Apply</button>
         </form>
 
-        <div className="py-6">
-          {tokens.state === "error" ? (
-            <LoadError message={tokens.message} />
-          ) : rows.length === 0 ? (
-            filtered && tokens.state === "ok" ? (
-              <Empty title="No tokens match" body="Nothing fits that search and filter. Clear them to see every paired token." action={{ href: "/explore", label: "Clear search" }} />
-            ) : (
-              <Empty
-                title="No tokens are paired to $HIVE yet"
-                body={isLive ? "Tokens show up here within about a minute of launching." : "This list fills in once $HIVE launches and token creation opens. No placeholder tokens are shown."}
-                action={{ href: "/launch", label: isLive ? "Launch a token" : "See how launching will work" }}
-              />
-            )
-          ) : (
+        <div className="py-6" id="launched">
+          {tokens.state === "error" && <LoadError message={tokens.message} />}
+          {featured.length > 0 || rows.length > 0 ? (
             <>
-              <TokenTable tokens={rows} />
+              {featured.length > 0 && <FeaturedCoins coins={featured} />}
+              {rows.length > 0 && <div className={featured.length > 0 ? "mt-8" : undefined}><TokenTable tokens={rows} /></div>}
               <p className="mt-4 text-sm text-muted">
-                {rows.length} {rows.length === 1 ? "token" : "tokens"}. Values are in $HIVE, the currency these tokens trade in. <Link href="/proof#ranking" className="underline hover:text-ink">How ranking works</Link>
+                {rows.length + featured.length} {rows.length + featured.length === 1 ? "token" : "tokens"}. {rows.length > 0 ? "Indexed values are in $HIVE, the currency these tokens trade in. " : ""}<Link href="/proof#ranking" className="underline hover:text-ink">How ranking works</Link>
               </p>
             </>
+          ) : tokens.state === "error" ? null : filtered && tokens.state === "ok" ? (
+            <Empty title="No tokens match" body="Nothing fits that search and filter. Clear them to see every paired token." action={{ href: "/explore", label: "Clear search" }} />
+          ) : (
+            <Empty
+              title="No tokens are paired to $HIVE yet"
+              body={isLive ? "Tokens show up here within about a minute of launching." : "This list fills in once $HIVE launches and token creation opens. No placeholder tokens are shown."}
+              action={{ href: "/launch", label: isLive ? "Launch a token" : "See how launching will work" }}
+            />
           )}
         </div>
       </div>
     </>
   );
+}
+
+function matchesLaunch(c: LaunchedCoin, q: string): boolean {
+  if (!q) return true;
+  return c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q) || c.mint.toLowerCase().includes(q);
 }
