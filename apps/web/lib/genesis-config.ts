@@ -18,7 +18,12 @@ export const pairedTokenSchema = z.object({
   name: z.string().trim().min(1).max(32),
   symbol: z.string().trim().min(1).max(10).regex(/^[A-Za-z0-9]+$/, "letters and digits only"),
   uri,
-  /** Whole $HIVE spent on the creator's first buy, inside the create transaction. "0" = no dev buy. */
+  /**
+   * Dev buy worth this many SOL (mainnet: "0.5"): one atomic Pump multi-hop swap SOL -> $HIVE -> this coin, so exactly the
+   * $HIVE bought with that SOL is spent on the coin, nothing left over, nothing held in between. "0" = none.
+   */
+  devBuySol: amount(9).default("0"),
+  /** Alternative: dev buy paid with $HIVE the wallet already holds, in whole $HIVE. "0" = none. Not together with devBuySol. */
   devBuyHive: amount(6).default("0"),
   /** Share of this coin's creator fees routed to the Hive vault, in basis points. */
   treasuryShareBps: z.number().int().min(0).max(10_000).default(2000),
@@ -53,6 +58,7 @@ export const genesisConfigSchema = z
       const key = t.symbol.toUpperCase();
       if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: `duplicate ticker ${t.symbol}` });
       seen.add(key);
+      if (Number(t.devBuySol) > 0 && Number(t.devBuyHive) > 0) ctx.addIssue({ code: "custom", path: ["pairedTokens", i], message: "set devBuySol or devBuyHive, not both" });
       if (key === "HIVE") ctx.addIssue({ code: "custom", path: ["pairedTokens", i, "symbol"], message: "a paired token cannot reuse the $HIVE ticker" });
     });
   });

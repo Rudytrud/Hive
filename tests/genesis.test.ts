@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_RANKING_CONFIG, rank, type Snapshot } from "@hive/ranking";
 import { hiveNeededForDevBuys, pairedShareholders, parseGenesisConfig, resolveUri, toBaseUnits } from "../apps/web/lib/genesis-config";
 import { feeSharingConfigPda, PUMP_SDK } from "@pump-fun/pump-sdk";
-import { base58, GENESIS_HASHES, genesisPreflight, runGenesis, type GenesisState } from "../apps/web/lib/genesis";
+import { base58, GENESIS_HASHES, genesisPreflight, runGenesis, SOL_PER_COIN, type GenesisState } from "../apps/web/lib/genesis";
 import { checkHiveMint, hiveFeeStatus, HiveMintError } from "../apps/web/lib/hive-mint";
 
 const shipped = JSON.parse(readFileSync(new URL("../config/genesis-paired-tokens.json", import.meta.url), "utf8"));
@@ -39,6 +39,7 @@ describe("genesis config", () => {
   it.each([
     ["duplicate ticker", { pairedTokens: [{ name: "A", symbol: "AA", uri: "/a" }, { name: "B", symbol: "aa", uri: "/b" }] }],
     ["reuses the HIVE ticker", { pairedTokens: [{ name: "A", symbol: "hive", uri: "/a" }] }],
+    ["both devBuySol and devBuyHive", { pairedTokens: [{ name: "A", symbol: "A", uri: "/a", devBuySol: "0.5", devBuyHive: "10" }] }],
     ["bad wallet address", { launchWallet: { "mainnet-beta": "not-an-address" }, pairedTokens: [] }],
     ["bad uri", { pairedTokens: [{ name: "A", symbol: "A", uri: "http://insecure" }] }],
     ["bad amount", { pairedTokens: [{ name: "A", symbol: "A", uri: "/a", devBuyHive: "-1" }] }],
@@ -100,12 +101,13 @@ describe("genesis preflight and run (existing $HIVE)", () => {
   };
   const okInfo = { mint: hive.toBase58(), stage: "curve" as const, curveCreator: "C", tokenProgram: TOKEN22 };
   const okFee = { state: "match" as const, vault: vault.toBase58(), curveCreator: "X", admin: "A", adminRevoked: false, shareholders: [], adminIsExpectedCreator: null, detail: "OK" };
-  const chain = (st: GenesisState, hiveBalance = "0") => {
+  const chain = (st: GenesisState, hiveBalance = "0", solBalance = 10e9) => {
     const send = vi.fn();
     const connection: any = {
       getGenesisHash: async () => "G",
       getAccountInfo: async (k: PublicKey) => (feeSharingConfigPda(new PublicKey(Object.values(st.coins).find((c) => feeSharingConfigPda(new PublicKey(c.mint)).equals(k))?.mint ?? PublicKey.default)).equals(k) && Object.values(st.coins).some((c) => feeSharingConfigPda(new PublicKey(c.mint)).equals(k)) ? { owner: PublicKey.default, data: Buffer.from("cfg"), lamports: 1, executable: false } : null),
       getTokenAccountBalance: async () => ({ value: { amount: hiveBalance } }),
+      getBalance: async () => solBalance,
       getSignatureStatuses: async (sigs: string[]) => ({ value: sigs.map(() => ({ err: null, confirmationStatus: "confirmed" })) }),
       sendRawTransaction: send,
     };
@@ -191,20 +193,41 @@ describe("genesis preflight and run (existing $HIVE)", () => {
     const r = await pre(connection, st, { config: c2 });
     expect(r.ok).toBe(false);
     expect(r.needHive).toBe(2n * 105_000_000n);
-    expect(r.problems.join(" ")).toMatch(/dev buys need 210000000 .* holds 5000000/);
+    expect(r.problems.join(" ")).toMatch(/devBuyHive buys need 210000000 .* holds 5000000/);
     await expect(runGenesis(opts(connection, st, { config: c2 }))).rejects.toThrow(/Preflight failed/);
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("funding is only offered when the SOL-buy flag is set and $HIVE is still on the curve", async () => {
+  it("sets $HIVE's fee sharing in the run when the connected wallet is $HIVE's creator (curve stage)", async () => {
+    const st = state();
+    const { connection } = chain(st);
+    vi.mocked(hiveFeeStatus).mockResolvedValue({ ...okFee, state: "absent", curveCreator: creator.publicKey.toBase58(), admin: null, detail: "No fee-sharing config" });
+    const r = await pre(connection, st);
+    expect(r.problems).toEqual([]);
+    expect(r.hiveFeeShareNeeded).toBe(true);
+    vi.mocked(checkHiveMint).mockResolvedValue({ ...okInfo, stage: "graduated" });
+    expect((await pre(connection, st)).problems.join(" ")).toMatch(/graduated/);
+  });
+
+  it("on mainnet only the expected $HIVE creator may set $HIVE's fee sharing", async () => {
+    const st = state();
+    const { connection } = chain(st);
+    vi.mocked(hiveFeeStatus).mockResolvedValue({ ...okFee, state: "absent", curveCreator: creator.publicKey.toBase58(), admin: null, detail: "No fee-sharing config" });
+    connection.getGenesisHash = async () => GENESIS_HASHES.devnet;
+    const r = await pre(connection, st, { expectedGenesisHash: GENESIS_HASHES.devnet, config: { ...cfg, hive: { ...cfg.hive, creator: { devnet: "73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw" } } } });
+    expect(r.problems.join(" ")).toMatch(/only the \$HIVE creator 73koKS/);
+  });
+
+  it("SOL preflight: 2 x 0.5 SOL dev buys plus rent and fees", async () => {
     const st = state();
     for (const c of Object.values(st.coins)) delete c.devBuy;
-    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuyHive: "100" })) };
-    const { connection } = chain(st, "0");
-    expect((await pre(connection, st, { config: c2 })).fundable).toBe(false);
-    expect((await pre(connection, st, { config: c2, buyHiveSol: "0.1" })).fundable).toBe(true);
-    vi.mocked(checkHiveMint).mockResolvedValue({ ...okInfo, stage: "graduated" });
-    expect((await pre(connection, st, { config: c2, buyHiveSol: "0.1" })).fundable).toBe(false);
+    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuySol: "0.5" })) };
+    const { connection } = chain(st, "0", 0.5e9);
+    const r = await pre(connection, st, { config: c2 });
+    expect(r.needSol).toBe(1_000_000_000n); // both coins already created in this state: no rent left to pay
+    expect(r.problems.join(" ")).toMatch(/needs about 1 SOL/);
+    const fresh = await pre(connection, null, { config: c2 });
+    expect(fresh.needSol).toBe(1_000_000_000n + 2n * SOL_PER_COIN);
   });
 
   it("an already recorded dev buy needs no $HIVE", async () => {

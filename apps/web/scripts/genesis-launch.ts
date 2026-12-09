@@ -4,12 +4,12 @@
  * page (lib/genesis.ts); the page is what Pip uses on mainnet with his own wallet.
  *
  *   SOLANA_RPC_URL=<devnet> LAUNCH_WALLET=keys/throwaway.json NEXT_PUBLIC_HIVE_PROGRAM_ID=... HIVE_MINT=<$HIVE mint> \
- *   [BUY_HIVE_SOL=0.1] [APP_URL=http://localhost:3100] [GENESIS_CONFIG=../../config/genesis-paired-tokens.json] \
+ *   [APP_URL=http://localhost:3100] [GENESIS_CONFIG=../../config/genesis-paired-tokens.json] \
  *   [GENESIS_STATE=.genesis-state.json] pnpm exec tsx scripts/genesis-launch.ts
  *
  * HIVE_MINT (or hive.mint in the config) is required. Before signing anything it checks $HIVE is a live Pump.fun coin
  * that works as a quote token, that its creator fees already go 100% to the vault (scripts/hive-fee-share.ts sets that on
- * devnet), and that the wallet holds enough $HIVE for the dev buys (BUY_HIVE_SOL opts in to buying it with SOL first).
+ * devnet, or this key is $HIVE's creator and sets it in approval 1), and that the wallet holds enough SOL for the dev buys.
  * GENESIS_METADATA_BASE (else NEXT_PUBLIC_APP_URL, else APP_URL) resolves relative metadata URIs.
  * APP_URL set: registers each paired coin via /api/launch/confirm.
  * Rerun with the same GENESIS_STATE to resume; finished steps are skipped. Devnet only (genesis hash check).
@@ -46,7 +46,6 @@ async function main() {
     config,
     vault,
     hiveMint: new PublicKey(hiveMintStr),
-    buyHiveSol: process.env.BUY_HIVE_SOL || undefined,
     // Base for relative metadata URIs written on-chain (keep it the public site, not localhost).
     appUrl: process.env.GENESIS_METADATA_BASE ?? process.env.NEXT_PUBLIC_APP_URL ?? app,
     store: {
