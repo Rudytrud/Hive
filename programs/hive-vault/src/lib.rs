@@ -702,7 +702,11 @@ pub mod hive_vault {
 
 // ---- helpers --------------------------------------------------------------
 
-/// Returns (main share, per-target slot). main + slot * targets <= total; the rest stays in the vault.
+/// Returns (main share, per-target slot). main + slot * targets <= total.
+///
+/// `hive_bps` buys $HIVE; the rest (the ecosystem share) is split evenly among the committed targets, however many there
+/// are (up to `max_targets`): 3 targets get 1/3 each, 2 get 1/2 each, 1 gets all of it. Rounding dust goes to $HIVE. With no
+/// target the ecosystem share is not spent and stays in the vault for the next cycle.
 pub fn split(total: u64, p: &Params, targets: usize) -> Result<(u64, u64)> {
     let main_base = (total as u128)
         .checked_mul(p.hive_bps as u128)
@@ -710,12 +714,13 @@ pub fn split(total: u64, p: &Params, targets: usize) -> Result<(u64, u64)> {
         / BPS as u128;
     let main_base = main_base as u64;
     let ecosystem = total.checked_sub(main_base).ok_or(HiveError::Overflow)?;
-    let slots = p.max_targets as u64;
-    let slot = if slots == 0 { 0 } else { ecosystem / slots };
-    let dust = ecosystem - slot * slots;
-    let empty = slot * (slots - targets as u64);
-    let main = main_base + dust + if p.empty_slot_to_hive { empty } else { 0 };
-    Ok((main, slot))
+    if targets == 0 {
+        return Ok((main_base, 0));
+    }
+    let n = targets as u64;
+    let slot = ecosystem / n;
+    let dust = ecosystem - slot * n;
+    Ok((main_base + dust, slot))
 }
 
 type Reserves = [u64; 2];
@@ -1249,8 +1254,9 @@ pub struct Params {
     /// Share of each cycle that buys and burns $HIVE.
     pub hive_bps: u16,
     pub max_targets: u8,
-    /// false: an empty target slot stays in the vault. true: it buys $HIVE.
-    pub empty_slot_to_hive: bool,
+    /// Formerly `empty_slot_to_hive`; kept so the account layout does not move. Must be 0. Unused targets' share now goes
+    /// to the targets that did qualify (see `split`).
+    pub reserved: u8,
     pub max_spend_per_cycle: u64,
     pub min_vault_lamports: u64,
     pub min_cycle_interval: i64,
@@ -1285,7 +1291,7 @@ impl Params {
         );
         require!(self.hive_bps as u64 <= BPS, HiveError::InvalidParams);
         require!(
-            self.max_targets as usize <= MAX_TARGETS,
+            self.max_targets as usize <= MAX_TARGETS && self.reserved == 0,
             HiveError::InvalidParams
         );
         require!(
@@ -1771,13 +1777,13 @@ pub enum HiveError {
 mod tests {
     use super::*;
 
-    fn params(hive_bps: u16, to_hive: bool) -> Params {
+    fn params(hive_bps: u16) -> Params {
         Params {
             keeper: Pubkey::new_unique(),
             guardian: Pubkey::new_unique(),
             hive_bps,
             max_targets: 3,
-            empty_slot_to_hive: to_hive,
+            reserved: 0,
             max_spend_per_cycle: 1,
             min_vault_lamports: 0,
             min_cycle_interval: 60,
@@ -1838,54 +1844,36 @@ mod tests {
         assert!(check_even_median([max - 1, max], [max, max], [max, max], 0).is_err());
     }
 
-    /// Genesis launches two paired coins (BEE, HONEY): the third top-3 slot is empty.
+    /// Pip's rule: fewer than 3 qualifying coins share the whole ecosystem half evenly; $HIVE stays at 50%.
     #[test]
-    fn split_with_two_targets_leaves_the_third_slot_unspent_or_sends_it_to_hive() {
-        // Default policy (empty_slot_to_hive = false): $HIVE 50%, each coin 1/6, the other 1/6 stays in the vault.
-        let (main, slot) = split(6_000, &params(5_000, false), 2).unwrap();
-        assert_eq!((main, slot), (3_000, 1_000));
-        assert_eq!(6_000 - (main + slot * 2), 1_000);
-        // empty_slot_to_hive = true: the empty slot's share goes to $HIVE (2/3 in total).
-        let (main, slot) = split(6_000, &params(5_000, true), 2).unwrap();
-        assert_eq!((main, slot), (4_000, 1_000));
-        assert_eq!(main + slot * 2, 6_000);
+    fn split_shares_the_ecosystem_half_among_the_coins_that_qualify() {
+        let p = params(5_000);
+        assert_eq!(split(6_000, &p, 3).unwrap(), (3_000, 1_000)); // 50 / 16.67 x3
+        assert_eq!(split(6_000, &p, 2).unwrap(), (3_000, 1_500)); // 50 / 25 x2 (genesis: BEE, HONEY)
+        assert_eq!(split(6_000, &p, 1).unwrap(), (3_000, 3_000)); // 50 / 50
+        assert_eq!(split(6_000, &p, 0).unwrap(), (3_000, 0)); // 50; the other 50 stays in the vault
+        assert_eq!(split(7, &p, 3).unwrap(), (4, 1)); // 3 base + 1 dust
+        assert_eq!(split(7, &p, 2).unwrap(), (3, 2)); // 3 base, 4 ecosystem / 2, no dust
+        assert_eq!(split(8, &p, 3).unwrap(), (5, 1)); // 4 base + 1 dust, 1 x3
     }
 
     #[test]
-    fn split_matches_offchain_allocation() {
-        assert_eq!(
-            split(6_000, &params(5_000, false), 3).unwrap(),
-            (3_000, 1_000)
-        );
-        assert_eq!(
-            split(6_000, &params(5_000, false), 1).unwrap(),
-            (3_000, 1_000)
-        );
-        assert_eq!(
-            split(6_000, &params(5_000, true), 1).unwrap(),
-            (5_000, 1_000)
-        );
-        assert_eq!(split(7, &params(5_000, false), 3).unwrap(), (4, 1)); // 3 base + 1 dust
-    }
-
-    #[test]
-    fn split_never_exceeds_total_at_boundaries() {
-        for total in [0u64, 1, 2, 999, u64::MAX] {
+    fn split_spends_everything_when_any_coin_qualifies() {
+        for total in [0u64, 1, 2, 999, 1_000_003, u64::MAX] {
             for bps in [0u16, 1, 5_000, 9_999, 10_000] {
-                for n in 0..=3usize {
-                    for to_hive in [false, true] {
-                        let (main, slot) = split(total, &params(bps, to_hive), n).unwrap();
-                        let used = main as u128 + slot as u128 * n as u128;
-                        assert!(used <= total as u128);
-                    }
+                for n in 1..=3usize {
+                    let (main, slot) = split(total, &params(bps), n).unwrap();
+                    assert_eq!(main as u128 + slot as u128 * n as u128, total as u128);
                 }
+                let (main, slot) = split(total, &params(bps), 0).unwrap();
+                assert!(main <= total && slot == 0);
             }
         }
     }
 
     #[test]
     fn sampling_and_impact_params_validation() {
-        let mut p = params(5_000, false);
+        let mut p = params(5_000);
         p.min_samples = 9;
         assert!(p.validate().is_err());
         p.min_samples = 8;
@@ -1904,18 +1892,21 @@ mod tests {
 
     #[test]
     fn params_validation() {
-        assert!(params(5_000, false).validate().is_ok());
-        assert!(params(10_001, false).validate().is_err());
-        let mut p = params(5_000, false);
+        assert!(params(5_000).validate().is_ok());
+        assert!(params(10_001).validate().is_err());
+        let mut p = params(5_000);
         p.timelock_seconds = MIN_TIMELOCK - 1;
         assert!(p.validate().is_err());
-        let mut p = params(5_000, false);
+        let mut p = params(5_000);
         p.max_targets = 4;
         assert!(p.validate().is_err());
-        let mut p = params(5_000, false);
+        let mut p = params(5_000);
+        p.reserved = 1;
+        assert!(p.validate().is_err());
+        let mut p = params(5_000);
         p.max_slippage_bps = 0; // every fill would fail DustOrder
         assert!(p.validate().is_err());
-        let mut p = params(5_000, false);
+        let mut p = params(5_000);
         p.max_slippage_bps = 2_001;
         assert!(p.validate().is_err());
         p.max_slippage_bps = 2_000;

@@ -41,13 +41,11 @@ describe("allocation", () => {
     const a = allocate(6_000n, 3);
     expect(a).toEqual({ hive: 3_000n, targets: [1_000n, 1_000n, 1_000n], carried: 0n });
   });
-  it("carries empty slots by default and can route them to HIVE", () => {
-    expect(allocate(6_000n, 1)).toEqual({ hive: 3_000n, targets: [1_000n], carried: 2_000n });
-    expect(allocate(6_000n, 1, { ...DEFAULT_ALLOCATION, emptySlotPolicy: "hive" })).toEqual({
-      hive: 5_000n,
-      targets: [1_000n],
-      carried: 0n,
-    });
+  it("splits the ecosystem half evenly among the coins that qualify (Pip's rule), like the vault program", () => {
+    expect(allocate(6_000n, 2)).toEqual({ hive: 3_000n, targets: [1_500n, 1_500n], carried: 0n });
+    expect(allocate(6_000n, 1)).toEqual({ hive: 3_000n, targets: [3_000n], carried: 0n });
+    expect(allocate(6_000n, 0)).toEqual({ hive: 3_000n, targets: [], carried: 3_000n });
+    expect(allocate(8n, 3)).toEqual({ hive: 5n, targets: [1n, 1n, 1n], carried: 0n }); // dust to $HIVE
   });
   it("rejects bad input", () => {
     expect(() => allocate(-1n, 0)).toThrow();
