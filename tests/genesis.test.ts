@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_RANKING_CONFIG, rank, type Snapshot } from "@hive/ranking";
@@ -13,7 +13,21 @@ describe("genesis config", () => {
   it("ships Bee/BEE and Honey/HONEY", () => {
     const c = parseGenesisConfig(shipped);
     expect(c.pairedTokens.map((t) => [t.name, t.symbol])).toEqual([["Bee", "BEE"], ["Honey", "HONEY"]]);
-    expect(c.pairedTokens.every((t) => t.placeholderMetadata)).toBe(true);
+    expect(c.pairedTokens.every((t) => !t.placeholderMetadata)).toBe(true);
+    expect(c.pairedTokens.map((t) => [t.uri, t.devBuySol, t.devBuyHive, t.treasuryShareBps])).toEqual([
+      ["https://hivelaunch.fun/genesis/bee.json", "0.5", "0", 2000],
+      ["https://hivelaunch.fun/genesis/honey.json", "0.5", "0", 2000],
+    ]);
+  });
+  it("ships real metadata and images under 2 MB for both coins", () => {
+    for (const n of ["bee", "honey"]) {
+      const m = JSON.parse(readFileSync(new URL(`../apps/web/public/genesis/${n}.json`, import.meta.url), "utf8"));
+      expect(m.image).toBe(`https://hivelaunch.fun/genesis/${n}.png`);
+      expect(m.website).toBe("https://hivelaunch.fun");
+      expect(m.twitter).toBe("https://x.com/JustPixelz");
+      expect(m.description).toMatch(/genesis coins of the Hive launchpad/);
+      expect(statSync(new URL(`../apps/web/public/genesis/${n}.png`, import.meta.url)).size).toBeLessThan(2_000_000);
+    }
   });
   it("names Pip's mainnet wallet as $HIVE creator and as launch wallet, with no $HIVE mint yet and nothing for devnet", () => {
     const c = parseGenesisConfig(shipped);
@@ -95,7 +109,7 @@ describe("genesis preflight and run (existing $HIVE)", () => {
     const coins: GenesisState["coins"] = {};
     cfg.pairedTokens.forEach((t, i) => {
       const kp = Keypair.generate();
-      coins[`paired:${t.symbol}`] = { role: "paired", name: t.name, symbol: t.symbol, uri: "https://x/y.json", mint: kp.publicKey.toBase58(), create: landed(i * 2), feeShare: landed(i * 2 + 1) };
+      coins[`paired:${t.symbol}`] = { role: "paired", name: t.name, symbol: t.symbol, uri: t.uri, mint: kp.publicKey.toBase58(), create: landed(i * 2), feeShare: landed(i * 2 + 1), devBuy: landed(i * 2 + 5) };
     });
     return { version: 1, genesisHash: "G", creator: creator.publicKey.toBase58(), hiveMint: hive.toBase58(), coins };
   };
@@ -149,7 +163,7 @@ describe("genesis preflight and run (existing $HIVE)", () => {
     const st = state();
     const { connection } = chain(st);
     connection.getGenesisHash = async () => GENESIS_HASHES["mainnet-beta"];
-    const r = await pre(connection, st, { expectedGenesisHash: GENESIS_HASHES["mainnet-beta"] });
+    const r = await pre(connection, st, { expectedGenesisHash: GENESIS_HASHES["mainnet-beta"], config: { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, placeholderMetadata: true })) } });
     expect(r.problems.join(" ")).toMatch(/Placeholder metadata/);
   });
 
@@ -188,12 +202,12 @@ describe("genesis preflight and run (existing $HIVE)", () => {
   it("funding preflight: a $HIVE shortfall stops before the first create", async () => {
     const st = state();
     delete st.coins["paired:BEE"].devBuy;
-    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuyHive: "100" })) };
+    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuyHive: "100", devBuySol: "0" })) };
     const { connection, send } = chain(st, "5000000");
     const r = await pre(connection, st, { config: c2 });
     expect(r.ok).toBe(false);
-    expect(r.needHive).toBe(2n * 105_000_000n);
-    expect(r.problems.join(" ")).toMatch(/devBuyHive buys need 210000000 .* holds 5000000/);
+    expect(r.needHive).toBe(105_000_000n); // HONEY's dev buy is already recorded in this state
+    expect(r.problems.join(" ")).toMatch(/devBuyHive buys need 105000000 .* holds 5000000/);
     await expect(runGenesis(opts(connection, st, { config: c2 }))).rejects.toThrow(/Preflight failed/);
     expect(send).not.toHaveBeenCalled();
   });
@@ -232,7 +246,7 @@ describe("genesis preflight and run (existing $HIVE)", () => {
 
   it("an already recorded dev buy needs no $HIVE", async () => {
     const st = state();
-    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuyHive: "100" })) };
+    const c2 = { ...cfg, pairedTokens: cfg.pairedTokens.map((t) => ({ ...t, devBuyHive: "100", devBuySol: "0" })) };
     for (const c of Object.values(st.coins)) c.devBuy = landed(9);
     const { connection } = chain(st, "0");
     expect((await pre(connection, st, { config: c2 })).needHive).toBe(0n);

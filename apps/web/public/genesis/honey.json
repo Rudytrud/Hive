@@ -1,9 +1,10 @@
 {
   "name": "Honey",
   "symbol": "HONEY",
-  "description": "PLACEHOLDER metadata for $HONEY, launched together with $HIVE on Hive. Replace before mainnet.",
-  "image": "https://hive-launchpad.vercel.app/genesis/honey.svg",
+  "description": "Honey ($HONEY) is one of the two genesis coins of the Hive launchpad, launched on day one and paired with $HIVE. Sweet from the first block.",
+  "image": "https://hivelaunch.fun/genesis/honey.png",
   "showName": true,
-  "createdOn": "https://hive-launchpad.vercel.app",
-  "website": "https://hive-launchpad.vercel.app"
+  "createdOn": "https://hivelaunch.fun",
+  "website": "https://hivelaunch.fun",
+  "twitter": "https://x.com/JustPixelz"
 }
