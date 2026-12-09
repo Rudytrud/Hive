@@ -330,7 +330,7 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
   }
 
   // ---- paired coins ------------------------------------------------------------------------------
-  const quoteTokenProgram = await sdk.fetchQuoteTokenProgram(hiveMint);
+  const quoteTokenProgram = new PublicKey(pre.hive!.tokenProgram);
   if (pre.fundable) {
     // Re-check after the funding buy, still before the first create.
     const post = await genesisPreflight({ ...o, buyHiveSol: undefined, creator, state });
