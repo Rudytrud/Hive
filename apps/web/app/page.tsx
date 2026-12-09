@@ -7,9 +7,12 @@ import { HiveCluster } from "@/components/HiveCluster";
 import { ScrollScene } from "@/components/ScrollScene";
 import { Statement } from "@/components/Statement";
 import { SplitBar } from "@/components/SplitBar";
+import { FeaturedCoins } from "@/components/FeaturedCoins";
+import { HiveContract } from "@/components/HiveContract";
 import { TokenTable } from "@/components/TokenTable";
 import { getStats, getVaultLamports, listTokens } from "@/lib/data";
-import { isLive, PROTOCOL } from "@/lib/env";
+import { env, isLive, PROTOCOL } from "@/lib/env";
+import { launchedCoins, unseenLaunched } from "@/lib/featured";
 import { sol } from "@/lib/format";
 
 export const revalidate = 30;
@@ -17,6 +20,7 @@ export const revalidate = 30;
 export default async function Home() {
   const [stats, tokens, vault] = await Promise.all([getStats(), listTokens({ sort: "rank", limit: 18 }), getVaultLamports()]);
   const rows = tokens.state === "ok" ? tokens.data : [];
+  const featured = unseenLaunched(launchedCoins(), rows.map((t) => t.mint));
   const s = stats.state === "ok" ? stats.data : null;
   const down = stats.state === "error";
   const nextCycle = Math.min(3, rows.filter((t) => t.eligible).length);
@@ -34,7 +38,7 @@ export default async function Home() {
           <HiveCluster lean className="absolute bottom-0 right-[-3%] aspect-[1848/1564] h-[86%]" />
         </div>
         <div className="shell relative">
-          <HiveCluster className="cluster--inset relative mx-auto mb-4 aspect-[1848/1564] w-full max-w-[28rem] lg:hidden" />
+          <HiveCluster className="cluster--inset relative mx-auto mb-3 aspect-[1848/1564] w-[62%] max-w-[13.5rem] lg:hidden" />
           <div className="hero-copy max-w-[52rem] pb-16 lg:pb-10" data-enter>
             <h1 className="display text-[clamp(2.5rem,4.95vw,5.75rem)] leading-[1.02] lg:whitespace-nowrap">
               <span className="line" style={{ ["--l" as string]: 0 }}>
@@ -45,11 +49,12 @@ export default async function Home() {
               </span>
             </h1>
             <p className="lede mt-8 max-w-[30ch] !text-[clamp(1.1875rem,1.95vw,2.125rem)] !leading-[1.25]">Launch into a connected Solana ecosystem powered by buybacks and burns.</p>
-            <div className="mt-11 flex flex-wrap items-center gap-4">
-              <Link href="/launch" className="btn btn-primary min-h-[4rem] px-10 text-[1.1875rem]">
+            <HiveContract configured={env.NEXT_PUBLIC_HIVE_MINT} />
+            <div className="mt-8 flex flex-col gap-3 sm:mt-11 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+              <Link href="/launch" className="btn btn-primary min-h-[4rem] w-full px-10 text-[1.1875rem] sm:w-auto">
                 Launch Token <Arrow size={26} />
               </Link>
-              <Link href="/explore" className="btn btn-quiet min-h-[4rem] px-10 text-[1.1875rem]">
+              <Link href="/explore" className="btn btn-quiet min-h-[4rem] w-full px-10 text-[1.1875rem] sm:w-auto">
                 Explore the Hive
               </Link>
             </div>
@@ -80,7 +85,7 @@ export default async function Home() {
               </div>
             ))}
           </dl>
-          {!isLive && <p className="mt-5 max-w-[40ch] text-[0.9375rem] text-muted">Real figures. $HIVE has not launched yet, so they are zero and every cell is open.</p>}
+          {!isLive && <p className="mt-5 max-w-[40ch] text-[0.9375rem] text-muted">Real figures. The site is still in prelaunch, so the index is empty and these stay at zero.</p>}
           <Link href="/explore" className="btn btn-primary mt-10 min-h-[3.75rem] px-9 text-[1.125rem]">
             Explore the ecosystem <Arrow />
           </Link>
@@ -131,8 +136,8 @@ export default async function Home() {
         <SplitBar />
       </ScrollScene>
 
-      {rows.length > 0 && (
-        <section className="shell py-16" aria-labelledby="in-hive">
+      {(featured.length > 0 || rows.length > 0) && (
+        <section id="launched" className="shell py-16" aria-labelledby="in-hive">
           <div>
             <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
               <h2 id="in-hive" className="display text-[clamp(2rem,3.6vw,3.25rem)] leading-tight">
@@ -142,7 +147,8 @@ export default async function Home() {
                 See all tokens <Arrow size={18} />
               </Link>
             </div>
-            <TokenTable tokens={rows.slice(0, 8)} compactView />
+            {featured.length > 0 && <FeaturedCoins coins={featured} />}
+            {rows.length > 0 && <div className={featured.length > 0 ? "mt-8" : undefined}><TokenTable tokens={rows.slice(0, 8)} compactView /></div>}
           </div>
         </section>
       )}

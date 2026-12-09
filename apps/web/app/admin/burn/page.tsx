@@ -3,6 +3,7 @@ import { feeWallet } from "@hive/config";
 import { BurnPanel } from "@/components/BurnPanel";
 import { PageHeader } from "@/components/ui";
 import { env } from "@/lib/env";
+import { genesisFeeCoins } from "@/lib/featured";
 import { parseGenesisConfig } from "@/lib/genesis-config";
 import raw from "../../../../../config/genesis-paired-tokens.json";
 
@@ -21,7 +22,7 @@ export default function BurnPage() {
     <>
       <PageHeader title="Buyback and burn" lede="Claim the creator fees, then buy and burn $HIVE and the top 3, from your own wallet." />
       <div className="shell pb-16">
-        <BurnPanel network={env.NEXT_PUBLIC_SOLANA_NETWORK} hiveMint={env.NEXT_PUBLIC_HIVE_MINT ?? null} feeWallet={feeWallet(env) ?? null} treasuryShareBps={treasuryShareBps} />
+        <BurnPanel network={env.NEXT_PUBLIC_SOLANA_NETWORK} hiveMint={env.NEXT_PUBLIC_HIVE_MINT ?? null} feeWallet={feeWallet(env) ?? null} treasuryShareBps={treasuryShareBps} genesisCoins={genesisFeeCoins(config)} />
       </div>
     </>
   );

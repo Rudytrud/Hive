@@ -3,6 +3,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_RANKING_CONFIG, rank, type Snapshot } from "@hive/ranking";
 import { hiveNeededForDevBuys, pairedShareholders, parseGenesisConfig, resolveUri, toBaseUnits } from "../apps/web/lib/genesis-config";
+import { genesisFeeCoins, hiveMintAddress, HIVE_MINT_FALLBACK, launchedCoins, unseenLaunched } from "../apps/web/lib/featured";
 import { feeSharingConfigPda, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { base58, GENESIS_HASHES, genesisPreflight, runGenesis, SOL_PER_COIN, type GenesisState } from "../apps/web/lib/genesis";
 import { checkHiveMint, hiveFeeStatus, HiveMintError } from "../apps/web/lib/hive-mint";
@@ -18,6 +19,18 @@ describe("genesis config", () => {
       ["https://hivelaunch.fun/genesis/bee.json", "0.5", "0", 2000],
       ["https://hivelaunch.fun/genesis/honey.json", "0.5", "0", 2000],
     ]);
+    expect(c.pairedTokens.map((t) => [t.symbol, t.mint, t.image])).toEqual([
+      ["BEE", "3YsyhXbTPZV9nZcftdYHfRisGQBohc2vXbJQu4uwpump", "/genesis/bee.png"],
+      ["HONEY", "CGmW7SEMccuRshtnHT1E3uCu73uCWN4GfNmV7o5bpump", "/genesis/honey.png"],
+    ]);
+    expect(launchedCoins(c)).toEqual([
+      { name: "Bee", symbol: "BEE", mint: "3YsyhXbTPZV9nZcftdYHfRisGQBohc2vXbJQu4uwpump", image: "/genesis/bee.png" },
+      { name: "Honey", symbol: "HONEY", mint: "CGmW7SEMccuRshtnHT1E3uCu73uCWN4GfNmV7o5bpump", image: "/genesis/honey.png" },
+    ]);
+    expect(genesisFeeCoins(c).map((t) => t.symbol)).toEqual(["BEE", "HONEY"]);
+    expect(unseenLaunched(launchedCoins(c), ["3YsyhXbTPZV9nZcftdYHfRisGQBohc2vXbJQu4uwpump"]).map((t) => t.symbol)).toEqual(["HONEY"]);
+    expect(hiveMintAddress(undefined)).toBe(HIVE_MINT_FALLBACK);
+    expect(hiveMintAddress("ConfiguredMint111111111111111111111111111")).toBe("ConfiguredMint111111111111111111111111111");
   });
   it("ships real metadata and images under 2 MB for both coins", () => {
     for (const n of ["bee", "honey"]) {
