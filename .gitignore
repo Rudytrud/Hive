@@ -11,3 +11,7 @@ scripts/devnet/last-run.log
 
 # TypeScript incremental build state (apps/web/tsconfig.tsbuildinfo is still tracked on main; untrack it there with git rm --cached)
 *.tsbuildinfo
+
+# Genesis launch state (mint keypairs for resume)
+.genesis-state*.json
+.next-*

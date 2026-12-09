@@ -1838,6 +1838,19 @@ mod tests {
         assert!(check_even_median([max - 1, max], [max, max], [max, max], 0).is_err());
     }
 
+    /// Genesis launches two paired coins (BEE, HONEY): the third top-3 slot is empty.
+    #[test]
+    fn split_with_two_targets_leaves_the_third_slot_unspent_or_sends_it_to_hive() {
+        // Default policy (empty_slot_to_hive = false): $HIVE 50%, each coin 1/6, the other 1/6 stays in the vault.
+        let (main, slot) = split(6_000, &params(5_000, false), 2).unwrap();
+        assert_eq!((main, slot), (3_000, 1_000));
+        assert_eq!(6_000 - (main + slot * 2), 1_000);
+        // empty_slot_to_hive = true: the empty slot's share goes to $HIVE (2/3 in total).
+        let (main, slot) = split(6_000, &params(5_000, true), 2).unwrap();
+        assert_eq!((main, slot), (4_000, 1_000));
+        assert_eq!(main + slot * 2, 6_000);
+    }
+
     #[test]
     fn split_matches_offchain_allocation() {
         assert_eq!(

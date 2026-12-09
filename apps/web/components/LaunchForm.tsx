@@ -9,7 +9,7 @@ import { env, PROTOCOL } from "@/lib/env";
 import { imageProblem, launchSchema, parseTokenAmount, type LaunchInput } from "@/lib/launch-schema";
 import { WalletButton } from "./WalletButton";
 
-type Step = "idle" | "uploading" | "building" | "signing" | "sending" | "confirming" | "fee_share" | "indexing" | "done";
+type Step = "idle" | "uploading" | "building" | "signing" | "sending" | "confirming" | "first_buy" | "fee_share" | "indexing" | "done";
 const STEP_TEXT: Record<Step, string> = {
   idle: "",
   uploading: "Uploading image and metadata",
@@ -17,6 +17,7 @@ const STEP_TEXT: Record<Step, string> = {
   signing: "Waiting for approval in your wallet",
   sending: "Sending the create transaction",
   confirming: "Waiting for confirmation",
+  first_buy: "Sending your first buy",
   fee_share: "Setting the fee share",
   indexing: "Verifying the pairing on-chain",
   done: "Token created",
@@ -124,7 +125,8 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
       });
 
       setStep("signing");
-      const [createTx, feeShareTx] = await signAllTransactions([plan.createTx, plan.feeShareTx]);
+      const signed = await signAllTransactions([plan.createTx, plan.feeShareTx, ...(plan.buyTx ? [plan.buyTx] : [])]);
+      const [createTx, feeShareTx, buyTx] = signed;
 
       setStep("sending");
       const signature = await connection.sendRawTransaction(createTx.serialize(), { skipPreflight: false, maxRetries: 3 });
@@ -133,10 +135,22 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
       if (conf.value.err) throw new Error("The create transaction failed on-chain. No token was created and only the network fee was spent.");
 
       const mint = plan.mint.publicKey.toBase58();
+      if (buyTx) {
+        // Large first buys go in their own transaction (create + buy is over Solana's size limit).
+        setStep("first_buy");
+        try {
+          const sigBuy = await connection.sendRawTransaction(buyTx.serialize(), { maxRetries: 3 });
+          const b = await connection.confirmTransaction({ signature: sigBuy, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+          if (b.value.err) throw new Error("buy failed");
+        } catch {
+          setWarning("Your token exists. Your first buy could not be confirmed: check your wallet's activity before buying again, because it may still go through.");
+        }
+      }
       setStep("fee_share");
       try {
         const sig2 = await connection.sendRawTransaction(feeShareTx.serialize(), { maxRetries: 3 });
-        await connection.confirmTransaction({ signature: sig2, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+        const f = await connection.confirmTransaction({ signature: sig2, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+        if (f.value.err) throw new Error("fee share failed");
       } catch {
         setWarning("Your token exists, but the fee-share transaction did not land. Until it is set, the token is listed without the “Launched on Hive” mark.");
       }
