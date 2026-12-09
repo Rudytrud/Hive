@@ -65,3 +65,22 @@ Throwaway keys only (never Pip's wallet): creator `ETZpEw26kvZeqdNcYGydZDpBbXHxD
 5. Funding path, second wallet with no $HIVE: without the flag the preflight stopped before signing ("dev buys need 1050000000 base units, wallet holds 0"). With `BUY_HIVE_SOL=0.05` it bought $HIVE, re-checked, then launched BEE `FQ8Fx9ZjF3hzEbqjCUkDkqaapFLJbKmZtVv5jqxGxq3X` and HONEY `5DYAkGDDizr7tyZb6Roqzk3GpkHHTVa3Q4PnZvm9dVTn`.
 
 Not done: the site/indexer pick-up check against this stand-in (the local Postgres no longer exists and the hosted preview's indexer is configured for its own $HIVE, `8yQu...`). The on-chain fact the indexer keys on, each curve's `quoteMint` equal to the configured $HIVE, was read back for all four coins.
+
+## E. Mainnet prep: two approvals, devBuySol multi-hop (Dec 9 2026)
+
+Throwaway creator/launch key `ETZpEw26kvZeqdNcYGydZDpBbXHxDNwEhDG8RWyJN6SN` (plays Pip's role). Config: the shipped mainnet
+config with `devBuySol: "0.05"` (devnet curves are tiny). Log: `/workspace/hive-devnet/genesis/mainnetprep-e2e.log`.
+
+Final run, fresh stand-in $HIVE `E9512cowTGDcajPQGhFeYLcXxQJyZGZzrtpTRVk1QTzY` with fee sharing **not** set:
+
+* approval 1 (3 transactions): $HIVE fee sharing -> 100% vault (965 B), BEE create (980 B), HONEY create (986 B);
+* approval 2 (4 transactions): BEE dev buy as one SOL -> $HIVE -> BEE multi-hop (1,098 B), BEE fee sharing 80/20 (1,042 B),
+  HONEY dev buy, HONEY fee sharing;
+* BEE `3zo4K5TmabcU3kqBTRYqkRKd9W1zGMA95L5SGQEM5sUT`, HONEY `FhoUXUocjHdHvzUKmHK89rrqd9LWKqj6M65xuBvqWADY`;
+* rerun: 0 approvals, nothing sent. Cost: 0.1 SOL dev buys + 0.020 SOL rent and fees.
+
+Found along the way (fixed): (1) a dev buy built before its coin's fee sharing landed is fine, but the second coin's
+multi-hop must allow for the first coin's $HIVE buy in the same approval (devnet's thin $HIVE curve moved ~16%): its minimum
+out is now scaled by a simulated $HIVE quote; (2) create + fee sharing never fits one transaction, so fee sharing rides in
+approval 2 after the dev buy. Earlier run on `HG4kEe…`: BEE `AwiJCV11…`, HONEY `23Lkafbh…`; their sharing configs read back
+80/20 with the admin revoked (permanent), and $HIVE's as 100% vault, admin revoked.

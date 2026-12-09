@@ -33,34 +33,102 @@ refuse any cluster but devnet on purpose.
 | Keeper | Run capped cycles: `record_price`, `commit_targets`, buys, burns, finalize/abandon. Cannot withdraw. | Hot key on the keeper host, funded with ~0.2 SOL for fees only |
 | HIVE creator | Sets Pump fee sharing for $HIVE | Pip's launch wallet, then irrelevant |
 
-`initialize` must be signed by the program's upgrade authority. Order: deploy with a deployer key -> initialize
-(admin = multisig) -> `solana program set-upgrade-authority <PROGRAM> --new-upgrade-authority <SQUADS_VAULT>`.
+`initialize` must be signed by the program's upgrade authority, and that signer becomes `Config.admin`. Order: deploy with a
+deployer key -> initialize (admin = deployer) -> `transfer_admin` / `accept_admin` to the multisig ->
+`solana program set-upgrade-authority <PROGRAM> --new-upgrade-authority <SQUADS_VAULT>` (section 2).
 Never put the upgrade-authority or admin key on a server.
 
-## 2. Build the release artifact (sBPF v3)
+## 2-3. Mainnet deploy (exact commands; nothing here has been run on mainnet)
+
+Numbers measured Dec 9 2026 (rent read from mainnet `getMinimumBalanceForRentExemption`: 5,080 lamports per byte incl.
+the 128-byte account overhead):
+
+| Item | Value |
+| --- | --- |
+| Release artifact (sBPF v3, Agave 4.5 `cargo-build-sbf --arch v3`) | **526,648 bytes** (`target/deploy/hive_vault.so`; with the placeholder `declare_id`, the mainnet id does not change the size) |
+| `--max-len` | **600,000** (14% headroom for upgrades; `solana program extend` can add more later) |
+| ProgramData rent (600,045 bytes) | **3.0489 SOL** (stays locked while the program exists; returned only by `solana program close`) |
+| Program account rent (36 bytes) | 0.0008 SOL |
+| Deploy buffer rent (526,685 bytes), temporary | 2.6762 SOL, returned to the deployer when the deploy finalizes |
+| Transaction fees (~530 buffer writes + deploy, 50,000 µlamports/CU priority) | < 0.01 SOL |
+| **Deployer balance needed** | **≥ 3.1 SOL; fund 6 SOL** (covers the buffer and ProgramData being funded at the same time if a deploy is retried; the unused ~2.9 SOL stays in the deployer) |
+| **Net cost of the deploy** | **≈ 3.06 SOL** |
+| `initialize` (Config account ~600 bytes) | ≈ 0.004 SOL |
+| Address lookup table (section 6) | ≈ 0.003-0.01 SOL |
+| Keeper hot key | 0.2 SOL (fees only) |
+
+**Program id.** No mainnet program keypair exists yet (`keys/program*.json` on the build box are devnet ids: `AprRNG…`,
+`CM18…`, `Bsnfit…`; do not reuse them). Generate the mainnet one **offline on Pip's machine**, never on a server:
 
 ```bash
-# Agave 4.x toolchain (2.2 cannot produce a v3 ELF that clusters accept)
+# 0. Toolchain: Agave 4.x (2.2 cannot produce a v3 ELF that clusters accept)
 sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
-bash scripts/build-release-v3.sh          # -> target/deploy/hive_vault.so, checks ELF flag 0x3
-sha256sum target/deploy/hive_vault.so      # record it; auditors and verifiers compare this
+solana --version                                   # 4.x
+
+# 1. Keys, offline, on Pip's machine
+mkdir -p ~/hive-mainnet && cd ~/hive-mainnet
+solana-keygen new -o deployer.json                 # dedicated deploy key; becomes upgrade authority until handed to Squads
+solana-keygen grind --starts-with Hive:1           # optional vanity id; or: solana-keygen new -o program-keypair.json
+mv Hive*.json program-keypair.json
+solana-keygen pubkey program-keypair.json          # = <PROGRAM_ID>
+
+# 2. Build the release artifact with the mainnet id
+cd <repo at the audited commit>
+sed -i 's/declare_id!("[^"]*")/declare_id!("<PROGRAM_ID>")/' programs/hive-vault/src/lib.rs
+bash scripts/build-release-v3.sh                   # -> target/deploy/hive_vault.so, checks ELF flag 0x3
+sha256sum target/deploy/hive_vault.so              # record it; auditors and solana-verify compare this
+# (verifiable build: solana-verify build on the same commit)
+
+# 3. Fund and deploy
+solana config set -u <your paid mainnet RPC> -k ~/hive-mainnet/deployer.json
+solana balance                                     # >= 3.1 SOL, 6 SOL recommended
+solana program deploy target/deploy/hive_vault.so \
+  --program-id ~/hive-mainnet/program-keypair.json --max-len 600000 \
+  --with-compute-unit-price 50000 --use-rpc
+solana program show <PROGRAM_ID>                   # Authority = deployer, Data Length = 600000
+# a failed deploy leaves a buffer: solana program show --buffers; solana program close <BUFFER> returns its rent
 ```
 
-`declare_id!` must equal the mainnet program address before building (generate the program keypair offline,
-`solana-keygen grind` if you want a vanity id). For a verifiable build use `solana-verify build` on the same commit.
-
-## 3. Deploy
+**Initialize** (signed by the upgrade authority, i.e. the deployer; the program refuses anyone else, so it cannot be
+front-run). Parameters: section 5. `reserved` (the old `empty_slot_to_hive` byte) must be 0. Encoding: the same as
+`services/keeper/scripts/devnet.ts` step 3 with the mainnet values. **Open item:** the repo has no mainnet signing script by
+policy; pick one: (a) a one-off initialize script that only builds the transaction and is signed by `deployer.json` on
+Pip's machine, or (b) do the deploy with the Squads CLI so initialize is a Squads transaction from the start.
 
 ```bash
-solana config set -u mainnet-beta          # your own paid RPC
-solana program deploy target/deploy/hive_vault.so \
-  --program-id program-keypair.json --max-len 600000 \
-  --with-compute-unit-price 50000 --use-rpc
+# 4. After initialize (Config.admin = deployer):
+#    transfer_admin(<SQUADS_VAULT>) signed by the deployer, then accept_admin signed by the Squads vault (two-step).
+# 5. Hand the upgrade authority to the multisig, last:
+solana program set-upgrade-authority <PROGRAM_ID> --new-upgrade-authority <SQUADS_VAULT> --skip-new-upgrade-authority-signer-check
+solana program show <PROGRAM_ID>                   # Authority = <SQUADS_VAULT>
 ```
 
-Rent for the 600 kB max-len program data was 1.545 SOL on devnet; check `solana rent 600045` against mainnet
-before deploying and fund the deployer with that plus ~0.5 SOL. Use the Agave 4.x CLI for the deploy as well; older CLIs reject v3 ELFs. If a buffer is left
-behind after a failed deploy, `solana program close <BUFFER>` returns the rent.
+**Who should hold the upgrade authority:** a Squads multisig vault, 2-of-3, all hardware wallets: Pip's main hardware wallet,
+a second hardware wallet Pip keeps elsewhere as backup, and one trusted co-signer. Not `73koKS…hZMw` alone (a single hot or
+browser wallet that also launches coins), not the deployer key after step 5, and not the keeper or guardian. The same
+multisig should be `Config.admin`. Consider Squads' time lock for upgrades so holders see a pending upgrade before it
+executes, and making the program immutable (`--final`) only after the audit and a stable period, since that also removes
+the ability to fix bugs.
+
+**What Pip's wallet (`73koKS…hZMw`) must do:** fund the deployer (~6 SOL, ~2.9 SOL comes back), launch $HIVE on Proxima,
+and sign the two genesis approvals (1.09 SOL in the wallet: 2 x 0.5 SOL dev buys, ~0.02-0.03 SOL rent and fees). It does not sign the deploy,
+`initialize` or anything on the vault program. Pip's hardware wallets sign as Squads members.
+
+**Launch-day SOL budget** (excluding Pip's own $HIVE dev buy on Proxima):
+
+| Item | SOL |
+| --- | --- |
+| Program deploy, net | 3.06 |
+| Temporary float in the deployer (comes back) | +2.9 (fund 6 total) |
+| `initialize` + lookup table | 0.01-0.02 |
+| Keeper hot key | 0.2 |
+| Genesis: 2 x 0.5 SOL dev buys | 1.00 |
+| Genesis: rent + fees (2 coins, $HIVE fee sharing, priority fees) | ≈ 0.02-0.03 (0.020 measured on devnet; preflight asks for 0.09 headroom) |
+| Proxima $HIVE create (rent + fees, excluding its dev buy) | ≈ 0.02 |
+| **Total spent** | **≈ 4.3 SOL** |
+| **Have on hand** (incl. the deploy float and a margin) | **≈ 7.5 SOL**, or ≈ 4.6 SOL if the deployer is funded with just 3.2 |
+
+Optional: seed the vault with 0.3 SOL for the first capped cycle (section 7).
 
 ## 4. $HIVE (launched by Pip with Proxima) and the genesis paired coins
 
@@ -80,8 +148,12 @@ They are separate config fields, so either can change without touching the other
 start unless the connected wallet is `launchWallet["mainnet-beta"]`**, and the fee-share check reports whether the wallet that
 controls $HIVE's fee sharing is `hive.creator`. Devnet has no such fields: tests use throwaway keys, and nothing in this repo
 ever loads or signs with `73koKS...hZMw` (it is only compared against). The paired coins' 80% creator share goes to whichever
-wallet signs genesis, which on mainnet can only be the launch wallet. It can later edit those coins' fee shares: treat it
-as a trusted role and use a hardware wallet.
+wallet signs genesis, which on mainnet can only be the launch wallet. **Fee shares are permanent:** on devnet, Pump revoked the
+sharing admin as part of the fee-share update for $HIVE (100% vault) and for BEE/HONEY (80/20), so nobody, including the launch
+wallet, can change them afterwards. Use a hardware wallet anyway: it holds the dev-bought BEE/HONEY.
+
+A bot-wallet launch (a launcher key on this box creating BEE/HONEY, then handing fees and tokens to Pip) was considered and
+dropped: Pip launches from his own wallet, so the coins show his wallet as creator.
 
 ### 4b. Proxima settings for $HIVE
 
@@ -95,105 +167,74 @@ Launch $HIVE with these settings. Anything not listed can be whatever Pip likes.
 | **Trader Cashback** | **OFF** | Cashback pools only trade through the Pump v1 route the vault does not use. After graduation the keeper could not buy $HIVE (`canBuyHive` is false): the flywheel stops. Genesis refuses it. |
 | **Tokenized Agent** | **OFF** | Per Pip: it would fight the vault/keeper design (it takes over how creator fees are handled). Keep it off so Step 4 is the only thing that sets $HIVE fees. |
 | Token extensions / freeze authority | none (Pump's default) | `initialize` refuses a mint with a freeze authority, PermanentDelegate, TransferHook, TransferFeeConfig, NonTransferable or DefaultAccountState. |
-| Creator fee sharing at launch | leave as default (creator receives fees); do **not** configure sharing in Proxima | Step 4 below does it once, on Pump's own program, to the vault PDA. |
-| Dev buy | Pip's choice. Genesis needs $HIVE in the launch wallet for the dev buys (`devBuyHive`, 5% slippage included): keep enough from this buy, or use the opt-in funding step. | |
+| Creator fee sharing at launch | leave as default (creator receives fees); do **not** configure sharing in Proxima | The genesis page sets it in its first approval (100% to the vault PDA), on Pump's own program. |
+| Dev buy | Pip's choice. Genesis does not need any $HIVE in the wallet: BEE and HONEY's dev buys are paid in SOL (0.5 SOL each, routed SOL -> $HIVE -> coin). | |
 
 Read-only guard: genesis checks all of these before signing anything. It fails with the reason (no curve on this cluster, not
 SOL-quoted, Mayhem, Cashback, freeze authority or bad extension, or Pump would not accept the coin as a quote token).
 
 ### 4c. Launch order
 
-1. **Deploy the program** (section 3). The vault PDA (`["sol_vault"]` of the program id) has an address from now on. Set
-   `NEXT_PUBLIC_HIVE_PROGRAM_ID` and `NEXT_PUBLIC_TREASURY_PDA` (the genesis page checks the second is the first's vault PDA).
-   Keep prelaunch on.
+1. **Deploy the program** (section 2). The vault PDA (`["sol_vault"]` of the program id) has an address
+   from now on. Set `NEXT_PUBLIC_HIVE_PROGRAM_ID` and `NEXT_PUBLIC_TREASURY_PDA` (the genesis page checks the second is the
+   first's vault PDA). Keep prelaunch on. Make sure `https://hivelaunch.fun/genesis/bee.json`, `honey.json`, `bee.png` and
+   `honey.png` load: Pump reads the metadata URI at create time.
 2. **Pip launches $HIVE on Proxima** (settings above, from `73koKS...hZMw`). Record the mint.
-3. **`initialize`** (section 5) with that mint, as the admin multisig. Genesis does not need the program initialized and
-   `NEXT_PUBLIC_HIVE_MINT` unset is fine for it, but initializing first is the safe order: `initialize` validates the mint
-   (no freeze authority, no unsafe extensions) and fails fast, *before* any paired coin is quoted in a $HIVE the vault would
-   later refuse. Then set `NEXT_PUBLIC_HIVE_MINT`.
-4. **Point $HIVE's creator fees 100% at the vault**, signed by `73koKS...hZMw`, either on pump.fun's fee-sharing page or with
-   the opt-in helper `apps/web/scripts/hive-fee-share.ts` (see below). Check with `hive-fee-status.ts` (read-only) or the
-   page's **Check $HIVE** button: it must say `MATCH` and report the expected creator as the controller. Genesis refuses to
-   run until this is true. *Observed on devnet:* after the update the sharing admin is revoked, so the 100% split is permanent;
-   that is the intent here, but it cannot be undone.
-5. **Genesis** (`/launch/genesis`, `NEXT_PUBLIC_GENESIS_UI=true`; or the script on devnet). Connect `73koKS...hZMw`, enter the $HIVE
-   mint (prefilled when `NEXT_PUBLIC_HIVE_MINT` or `hive.mint` is set), press **Check $HIVE**: every check must pass (live
-   Pump coin, fee sharing to the vault, enough $HIVE for the dev buys, SOL for the rent and fees). Tick "I reviewed", press
-   the button, approve the wallet prompts, and write down the BEE and HONEY mints. Then set `NEXT_PUBLIC_GENESIS_UI=false`.
-6. Section 6 onward, then turn prelaunch off. The indexer finds BEE and HONEY by itself (it discovers every curve quoted in
-   the configured $HIVE).
+3. **`initialize`** with that mint, as the upgrade authority (sections 2 and 5). Genesis does not need it, but
+   `initialize` validates the mint (no freeze authority, no unsafe extensions) and fails fast, *before* any coin is quoted in
+   a $HIVE the vault would refuse. Then set `NEXT_PUBLIC_HIVE_MINT` (also prefills the genesis page) and `NEXT_PUBLIC_GENESIS_UI=true`.
+4. **Genesis on `/launch/genesis`**, wallet `73koKS...hZMw`, **two wallet approvals** (the page walks through them):
+   * press **Check $HIVE**: live Pump coin, fee-sharing status, SOL needed (the preflight asks for 1.09 SOL: 2 x 0.5 dev buys + rent/fee headroom; devnet spent 0.02 SOL on rent and fees for everything);
+   * press **Launch**. **Approval 1** (one prompt, 3 transactions): $HIVE fee sharing -> 100% to the vault (skipped if
+     already set, then 2 transactions), create BEE, create HONEY;
+   * **Approval 2** (one prompt, 4 transactions, about 10-20 s later): BEE dev buy, BEE fee sharing (80% Pip / 20% vault),
+     HONEY dev buy, HONEY fee sharing;
+   * write down the BEE and HONEY mints. Set `NEXT_PUBLIC_GENESIS_UI=false`.
+5. Section 6 onward, then turn prelaunch off. The indexer finds BEE and HONEY by itself (every curve quoted in $HIVE).
 
-The order of 3 and 4 does not matter to the code (neither depends on the other); 3 first is recommended for the fail-fast reason above.
+$HIVE's fee sharing can also be set before genesis, on pump.fun or with the opt-in helper `apps/web/scripts/hive-fee-share.ts`
+(prints the unsigned transaction for the creator; `--sign-devnet` signs only a throwaway key on devnet). Check it with
+`hive-fee-status.ts` (read-only) or the page's Check button. For a $HIVE that already graduated, genesis cannot set it: use
+pump.fun's fee-sharing page first.
 
-**Fee-share helper** (`apps/web/scripts/hive-fee-share.ts`, script only, clearly opt-in): *build* mode prints the unsigned
-transaction for the creator wallet to sign elsewhere (`I_AM_THE_CREATOR=<wallet>`); it refuses unless that wallet is $HIVE's
-creator (curve) or the sharing admin, simulates first, and does nothing if sharing already matches. `--sign-devnet` signs
-with a throwaway keypair file and only on devnet (genesis-hash checked). It never signs anything else and never touches the
-mainnet wallet. For a $HIVE that already graduated, use pump.fun's fee-sharing page instead (the helper refuses).
+**Why two approvals, not one:** a wallet simulates every transaction it is asked to sign. The dev buys and BEE/HONEY fee
+sharing need the coins to exist, so they can only be signed after the creates landed. Within each approval the
+transactions are packed as tightly as 1232 bytes allows. Measured on devnet: $HIVE fee sharing 965 B, create_v2 980-986 B,
+multi-hop dev buy 1,098 B, BEE/HONEY fee sharing 1,042 B, each on its own, so nothing more can share a transaction without an address lookup table (which would itself cost
+an extra approval to create). The dev buy goes before the fee sharing in approval 2: the fee-share transaction starts with a
+sweep, so the dev buy's creator fee is split 80/20 like every later trade.
 
-**Preflight $HIVE balance.** The paired dev buys spend $HIVE (`devBuyHive`, sum plus 5% slippage). Before the first create,
-genesis checks the launch wallet holds enough and stops if not (nothing signed). Buy more on Pump, lower `devBuyHive`, or opt
-in: `BUY_HIVE_SOL=<sol>` (script; off by default) first buys $HIVE with that much SOL, only while $HIVE is still on its curve,
-once, journaled, then re-checks the balance and stops if still short. A dev buy of `0` needs no $HIVE (HONEY is configured with 0).
-
-**Keeper and $HIVE.** The keeper buys $HIVE the same way for any Pump-created coin, whoever created it: on its bonding curve
-while it is live, and on its canonical PumpSwap pool after graduation (needs `pumpswap_enabled = true` in `initialize`;
-refused for Cashback pools). Creation by Proxima rather than by Hive changes nothing the vault reads. Verified on devnet earlier
-with a Pump-created $HIVE: curve buys, fork swap cycles, and a hosted cycle that bought on PumpSwap.
+**Keeper and $HIVE.** The keeper buys $HIVE the same way for any Pump-created coin: on its curve while live, on its
+canonical PumpSwap pool after graduation (`pumpswap_enabled = true`; refused for Cashback pools).
 
 ### 4d. What genesis does
 
-The coins are listed in `config/genesis-paired-tokens.json` (any number). Names and tickers are final; their images,
-descriptions and metadata (`apps/web/public/genesis/*`) are **placeholders**. The run **refuses to start on mainnet while
-any `placeholderMetadata` flag is true**: replace the metadata, remove the flags, and set real dev-buy sizes first.
+Config: `config/genesis-paired-tokens.json`. **Bee / BEE** and **Honey / HONEY**, final art and metadata in
+`apps/web/public/genesis/` (512 px PNGs, ~210 KB each), URIs under `https://hivelaunch.fun/genesis/`, X `https://x.com/JustPixelz`,
+`devBuySol: "0.5"` each, `treasuryShareBps: 2000`. The run refuses to start on mainnet while any `placeholderMetadata` flag is set.
 
-Transactions, one per step (each fits in 1232 bytes without a lookup table and can fail on its own). Per paired coin, in
-config order: `create_v2` quoted in $HIVE; optional dev buy paid in $HIVE (`devBuyHive`); fee sharing (`treasuryShareBps`,
-default 20% vault / 80% launch wallet); registration through `/api/launch/confirm` (403 during prelaunch: the indexer picks
-the coin up once the site is live). Opt-in funding adds one $HIVE buy first.
+**Dev buy worth 0.5 SOL each.** Each is one Pump `multi_hop_swap` (pump-amm), exact-in: 0.5 SOL buys $HIVE (curve, or PumpSwap
+once $HIVE graduated) and exactly that $HIVE buys the coin, in the same instruction, so no $HIVE is left over or held in
+between. Minimum out: the simulated amount less 10%, scaled for the $HIVE price move of the other coin's dev buy earlier in
+the same approval. One signature, journaled before broadcast, so it can never run twice. Trade-off: the middle ($HIVE) hop
+charges no creator fee, so $HIVE's vault share skips ~0.3% of these two buys (~0.003 SOL). `devBuyHive` (pay with $HIVE
+already held) still exists for other configs.
 
-**Why not one transaction or a Jito bundle:** a $HIVE-quoted create + buy exceeds 1232 bytes (found on devnet). A bundle gives
-all-or-nothing but needs a tip, a block-engine endpoint and a different signing flow. The chosen design is sequential and
-**idempotent and resumable**:
+**Idempotent and resumable.** Each mint keypair is journaled before anything is signed and dropped once its create
+landed. Each transaction's signature is journaled right before it is broadcast; a transaction that was signed but never
+broadcast (because an earlier one in its batch failed) is simply rebuilt on the next run. A create counts as done only when
+the Pump curve exists; fee sharing only when the live config matches the wanted `(address, bps)` exactly (a mismatch stops
+the run); a dev buy only when its journaled signature landed. A rerun refuses a changed config, another wallet, cluster or
+$HIVE. Operational limits: one operator, one tab, same browser and origin (journal in localStorage).
 
-* each mint keypair is journaled before anything is signed; the mint key is deleted from the journal once its create is
-  confirmed (so the downloadable record has no keys);
-* every transaction's signature is journaled *after signing and before broadcasting*, so a lost RPC response or a closed
-  tab cannot lead to a second spend: on resume the saved signature is looked up first, and a transaction is only rebuilt when
-  it was never seen and its blockhash has expired at **finalized** commitment;
-* a create counts as done only when the Pump bonding curve exists; fee sharing counts as done only when the live config
-  matches the wanted `(address, bps)` pairs exactly; on any mismatch the run stops and tells you (it never "repairs");
-* the run refuses a resume if the config's name or metadata for a journaled coin changed, if the journal is for another
-  wallet, cluster or $HIVE mint, or if the RPC's genesis hash is not the cluster you chose (the page derives it from
-  `NEXT_PUBLIC_SOLANA_NETWORK`; the script is devnet-only).
+**Allocation with fewer than three coins (Pip's rule).** `hive_bps` (50%) buys $HIVE. The other 50% is split evenly among the
+coins that qualified and were committed that cycle: 3 coins 16.67% each, **2 coins 25% each** (genesis: BEE, HONEY), 1 coin
+50%. With no qualifying coin that 50% stays in the vault for the next cycle. Rounding dust goes to $HIVE. This replaced the
+`empty_slot_to_hive` parameter (its byte is kept as `reserved`, must be 0, so the account layout and keeper offsets are unchanged).
 
-Operational limits: one operator, one tab, same browser and origin for the whole launch (the journal is browser
-localStorage; clearing site data mid-launch loses the pending mint keys: a coin whose create already landed is still
-recognised on-chain, but then the signature record is lost and registration is left to the indexer). Paired coins and $HIVE
-trade on their own schedule: anyone can launch their own $HIVE-quoted coin before BEE and HONEY exist.
+Decisions left before mainnet: the Proxima settings in 4b, and the section 5 parameters.
 
-**Empty top-3 slot.** Only two paired coins exist at genesis. The vault splits each cycle over `max_targets` (3) slots:
-`hive_bps` (50%) to $HIVE and an equal slot per target, 16.67% each, of the SOL budget (the vault's balance above rent,
-capped at `max_spend_per_cycle`) and likewise of any $HIVE the vault holds. The split is computed from the number of
-*committed* targets (what the keeper ranked and committed that cycle), and the ranking only counts coins that have enough
-real buyers and age (`RANKING_MIN_REAL_BUYERS`, `RANKING_MIN_AGE_SLOTS`). With two committed targets:
-
-* `empty_slot_to_hive = false` (devnet and suggested): $HIVE gets 50%, BEE 16.67%, HONEY 16.67%, and the third slot's 16.67%
-  is simply not spent that cycle; it stays in the vault balance. It is not earmarked: the next cycle takes a fresh split of
-  whatever the vault holds (still capped), so it is spent over time, not held for a future third coin. Integer rounding dust
-  always goes to the $HIVE leg.
-* `true`: that slot is added to the $HIVE leg (66.67% to $HIVE), including the matching share of vault-held $HIVE to burn.
-* With zero qualifying coins, `false` leaves the whole ecosystem 50% in the vault, `true` sends everything to $HIVE.
-
-This is a timelocked param (section 5). Decide it before initialize.
-
-Decisions to make before mainnet: the real images and metadata, each `devBuyHive` (and where that $HIVE comes from),
-`treasuryShareBps` per coin, `empty_slot_to_hive`, and the Proxima settings in 4b.
-
-Coins launched through the site's normal launch form get 80/20 fee sharing (creator / vault) set by the launch flow itself,
-which also creates the creator vault's $HIVE account first (needed for fresh coins, found on devnet).
-
-## 5. Initialize (admin = multisig)
+## 5. Initialize (admin = deployer, then the multisig)
 
 Parameters used on devnet are in `services/keeper/scripts/devnet.ts`. Suggested mainnet starting point for a small,
 capped first phase:
@@ -201,7 +242,8 @@ capped first phase:
 | Param | Devnet | Mainnet start |
 | --- | --- | --- |
 | `hive_bps` | 5000 | 5000 |
-| `max_targets` | 3 | 3 |
+| `max_targets` | 3 | 3 (fewer qualifying coins split the 50% between them, see 4d) |
+| `reserved` (was `empty_slot_to_hive`) | 0 | 0 |
 | `max_spend_per_cycle` | 0.2 SOL | **0.25 SOL** (raise later by timelocked proposal) |
 | `min_vault_lamports` | 0.01 SOL | 0.1 SOL |
 | `min_cycle_interval` | 60 s | 3600 s |
@@ -260,7 +302,7 @@ If anything looks wrong: guardian `set_paused(true)`. An open cycle can be aband
 | `NEXT_PUBLIC_SOLANA_NETWORK` | `mainnet-beta` |
 | `NEXT_PUBLIC_SOLANA_RPC_URL` | public-safe RPC (domain-restricted key) |
 | `SOLANA_RPC_URL`, `SOLANA_RPC_FALLBACK_URLS` | server RPCs (Helius) |
-| `NEXT_PUBLIC_HIVE_PROGRAM_ID`, `NEXT_PUBLIC_HIVE_MINT`, `NEXT_PUBLIC_TREASURY_PDA` | from steps 3-5 |
+| `NEXT_PUBLIC_HIVE_PROGRAM_ID`, `NEXT_PUBLIC_HIVE_MINT`, `NEXT_PUBLIC_TREASURY_PDA` | from sections 2-5 |
 | `NEXT_PUBLIC_TREASURY_FEE_SHARE_BPS` | 2000 |
 | `DATABASE_URL` | pooled URL (port 6543) of the dedicated role |
 | `METADATA_STORAGE`, `PINATA_JWT` | `pinata` + JWT (IPFS; `database` is for devnet/previews) |

@@ -102,7 +102,8 @@ export interface GenesisOptions {
   /** The existing $HIVE mint (launched outside Hive). */
   hiveMint: PublicKey;
   appUrl?: string;
-  slippagePct?: number; // create-time slippage for planLaunch
+  /** Priority fee in micro-lamports per compute unit. Default: 200_000 on mainnet (about 0.0001 SOL per transaction), 0 elsewhere. */
+  priorityMicroLamports?: number;
   /** Registers a paired coin with the site index (POST /api/launch/confirm). Return false when the site refused (e.g. prelaunch). */
   register?: (coin: { mint: string; signature: string; name: string; symbol: string; uri: string }) => Promise<boolean>;
   log?: (line: string) => void;
@@ -347,8 +348,10 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
     return PUMP_SDK.buyV2Instructions({ global, bondingCurveAccountInfo: b.bondingCurveAccountInfo, bondingCurve: b.bondingCurve, associatedUserAccountInfo: b.associatedUserAccountInfo, mint, user: creator, amount, quoteAmount, slippage: DEV_BUY_SLIPPAGE_PCT, tokenProgram, quoteTokenProgram: b.quoteTokenProgram });
   }
 
+  const priority = o.priorityMicroLamports ?? (pre.network === "mainnet-beta" ? 200_000 : 0);
+  const budgetIxs = (units: number) => [ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(units, CU_LIMIT) }), ...(priority > 0 ? [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority })] : [])];
   const message = (ixs: TransactionInstruction[], units: number, blockhash: string) =>
-    new VersionedTransaction(new TransactionMessage({ payerKey: creator, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(units, CU_LIMIT) }), ...ixs] }).compileToV0Message());
+    new VersionedTransaction(new TransactionMessage({ payerKey: creator, recentBlockhash: blockhash, instructions: [...budgetIxs(units), ...ixs] }).compileToV0Message());
   const sizeOf = (ixs: TransactionInstruction[], units: number) => {
     try {
       return message(ixs, units, PublicKey.default.toBase58()).serialize().length;
@@ -386,7 +389,7 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
       if (sim.value.err) throw new GenesisError(`${packed[n].label}: simulation failed, nothing was signed: ${JSON.stringify(sim.value.err)} ${(sim.value.logs ?? []).filter((l) => /Error|failed|insufficient/i.test(l)).slice(-3).join(" ")}`);
       if (packed[n].signers.length) tx.sign(packed[n].signers);
     }
-    log(`approval ${++approvals} (${name}): ${packed.length} transaction${packed.length > 1 ? "s" : ""}: ${packed.map((j) => j.label).join(" | ")}`);
+    log(`approval ${++approvals} (${name}): ${packed.length} transaction${packed.length > 1 ? "s" : ""}: ${packed.map((j, n) => `${j.label} [${txs[n].serialize().length} B]`).join(" | ")}`);
     const signed = await signer.signAll(txs);
     for (const [n, tx] of signed.entries()) {
       const step = { signature: base58(tx.signatures[0]), lastValidBlockHeight };
@@ -431,6 +434,8 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
     // Fee sharing can only ride with its create (the coin must exist when the wallet simulates it); else approval 2.
     if (fits(merge(create, fee))) batch1.push(merge(create, fee));
     else {
+      const n = sizeOf(merge(create, fee).ixs, 600_000);
+      log(`  ${p.coin.symbol}: create + fee sharing in one transaction would be ${n === Infinity ? "well over" : `${n} bytes, over`} the 1232-byte limit: its fee sharing goes to approval 2`);
       batch1.push(create);
       deferredFee.add(p.coin.symbol);
     }
