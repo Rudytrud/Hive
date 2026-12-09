@@ -22,6 +22,9 @@ export async function GET(req: Request) {
   const keeper = keeperKeypair(env);
   const ready = readiness(env);
   const urls = rpcUrls(env);
+  // Legacy: this cron drives the hive-vault program cycle. The mainnet launch has no program (buyback and burn is done by
+  // the owner from /admin/burn), so without NEXT_PUBLIC_HIVE_PROGRAM_ID it stays idle.
+  if (!env.NEXT_PUBLIC_HIVE_PROGRAM_ID) return NextResponse.json({ ok: false, idle: true, blockers: ["No vault program configured (legacy keeper). Buyback and burn is manual: /admin/burn."] }, { status: 503 });
   if (ready.mode !== "live" || !env.DATABASE_URL || !keeper || urls.length === 0) {
     return NextResponse.json({ ok: false, idle: true, blockers: ready.blockers, database: !!env.DATABASE_URL, keypair: !!keeper }, { status: 503 });
   }

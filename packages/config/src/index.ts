@@ -15,7 +15,14 @@ export const publicEnvSchema = z.object({
   NEXT_PUBLIC_SOLANA_NETWORK: z.enum(["mainnet-beta", "devnet", "localnet"]).default("mainnet-beta"),
   NEXT_PUBLIC_SOLANA_RPC_URL: optionalUrl,
   NEXT_PUBLIC_HIVE_MINT: optionalAddress,
+  /**
+   * Where creator fees go: the dev wallet that launches $HIVE and the genesis coins (Pip's 73ko... on mainnet, the
+   * default when this is unset on mainnet-beta). Pip buys back and burns $HIVE from it on /admin/burn.
+   */
+  NEXT_PUBLIC_HIVE_FEE_WALLET: optionalAddress,
+  /** Legacy (on-chain vault program, not deployed for mainnet): ignored by the launch path; the legacy keeper/indexer use it if set. Kept so old previews still parse. */
   NEXT_PUBLIC_HIVE_PROGRAM_ID: optionalAddress,
+  /** Legacy (vault PDA of the program above): ignored by the launch path. */
   NEXT_PUBLIC_TREASURY_PDA: optionalAddress,
   NEXT_PUBLIC_APP_URL: optionalUrl,
   NEXT_PUBLIC_X_URL: optionalUrl,
@@ -91,10 +98,18 @@ export function readiness(env: PublicEnv & Partial<ServerEnv>): Readiness {
   const blockers: string[] = [];
   if (env.NEXT_PUBLIC_PRELAUNCH_MODE) blockers.push("Prelaunch mode is on.");
   if (!env.NEXT_PUBLIC_HIVE_MINT) blockers.push("The $HIVE mint is not configured.");
-  if (!env.NEXT_PUBLIC_HIVE_PROGRAM_ID) blockers.push("The hive-vault program ID is not configured.");
-  if (!env.NEXT_PUBLIC_TREASURY_PDA) blockers.push("The treasury vault address is not configured.");
+  // No on-chain program: creator fees go to the dev wallet (feeWallet below).
+  if (!feeWallet(env)) blockers.push("The fee wallet (NEXT_PUBLIC_HIVE_FEE_WALLET) is not configured.");
   if (!env.NEXT_PUBLIC_SOLANA_RPC_URL && !env.SOLANA_RPC_URL) blockers.push("No Solana RPC URL is configured.");
   return { mode: blockers.length === 0 ? "live" : "prelaunch", blockers };
+}
+
+/** Pip's mainnet dev wallet: launches $HIVE and the genesis coins, receives their creator fees, burns from /admin/burn. */
+export const DEFAULT_MAINNET_FEE_WALLET = "73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw";
+
+/** Where creator fees go: NEXT_PUBLIC_HIVE_FEE_WALLET, else the mainnet dev wallet on mainnet-beta (none elsewhere). */
+export function feeWallet(env: Pick<PublicEnv, "NEXT_PUBLIC_HIVE_FEE_WALLET" | "NEXT_PUBLIC_SOLANA_NETWORK">): string | undefined {
+  return env.NEXT_PUBLIC_HIVE_FEE_WALLET || (env.NEXT_PUBLIC_SOLANA_NETWORK === "mainnet-beta" ? DEFAULT_MAINNET_FEE_WALLET : undefined);
 }
 
 export function rpcUrls(env: ServerEnv): string[] {

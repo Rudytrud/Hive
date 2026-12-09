@@ -1,6 +1,6 @@
 import { bondingCurvePda, feeSharingConfigPda, getBuyTokenAmountFromSolAmount, OnlinePumpSdk, PUMP_PROGRAM_ID, PUMP_SDK } from "@pump-fun/pump-sdk";
 import { getAssociatedTokenAddressSync, NATIVE_MINT } from "@solana/spl-token";
-import { ComputeBudgetProgram, Keypair, PublicKey, TransactionMessage, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import BN from "bn.js";
 import { hiveNeededForDevBuys, pairedShareholders, resolveUri, toBaseUnits, type GenesisConfig } from "./genesis-config";
 import { buildHiveFeeShareInstructions, checkHiveMint, hiveFeeStatus, HiveMintError, type HiveFeeStatus, type HiveMintInfo } from "./hive-mint";
@@ -12,12 +12,13 @@ import { pairedFeeShareInstructions } from "./launch";
  * Shared by the devnet script (keypair signer) and the /launch/genesis admin page (browser wallet).
  *
  * Before anything is saved or signed (`genesisPreflight`): right cluster, right wallet, $HIVE is a live Pump coin that can
- * be a quote token, $HIVE's creator fees go 100% to the vault (or this wallet is $HIVE's creator and can set that now), and
+ * be a quote token, $HIVE's creator fees go 100% to the fee wallet (or this wallet is $HIVE's creator and can set that now), and
  * the wallet holds enough SOL (and $HIVE for any devBuyHive) for the run.
  *
  * Two wallet approvals in a normal run (each approves a batch with one signAllTransactions):
- *   1. [$HIVE fee sharing -> 100% vault, only when not set yet] + per coin: create_v2 quoted in $HIVE + its fee sharing
- *      (creator/vault), packed into as few transactions as fit in 1232 bytes;
+ *   1. [$HIVE fee sharing -> 100% fee wallet, only when not set yet] + per coin: create_v2 quoted in $HIVE + its fee sharing
+ *      (creator/fee wallet; a single 100% shareholder when the fee wallet is the launch wallet, the mainnet case), packed
+ *      into as few transactions as fit in 1232 bytes;
  *   2. per coin: the dev buy (devBuySol: one Pump multi-hop swap SOL -> $HIVE -> coin, exact-in), then its fee sharing
  *      when it did not fit next to its create (create_v2 + fee sharing is over 1232 bytes today, found on devnet).
  * Batch 2 needs the coins from batch 1 to exist (a wallet simulates what it signs), hence two approvals, not one.
@@ -56,7 +57,7 @@ export interface GenesisState {
   genesisHash: string;
   creator: string;
   hiveMint?: string;
-  /** The $HIVE fee-share transaction (100% to the vault), when genesis had to set it. */
+  /** The $HIVE fee-share transaction (100% to the fee wallet), when genesis had to set it. */
   hiveFeeShare?: SentStep;
   coins: Record<string, GenesisCoinState>;
 }
@@ -97,8 +98,12 @@ export interface GenesisOptions {
   signer: GenesisSigner;
   config: GenesisConfig;
   store: GenesisStore;
-  /** The Hive vault PDA (["sol_vault"] of the program). $HIVE fees go 100% here; paired coins send their treasury share. */
-  vault: PublicKey;
+  /**
+   * The fee wallet: a normal wallet (no program, no PDA), on mainnet Pip's dev wallet 73ko..., which is also the launch
+   * wallet. $HIVE's creator fees go 100% here, and so do the paired coins' (their whole fee when the fee wallet is the
+   * launch wallet, else the treasury share). Pip buys back and burns from it on /admin/burn.
+   */
+  feeWallet: PublicKey;
   /** The existing $HIVE mint (launched outside Hive). */
   hiveMint: PublicKey;
   appUrl?: string;
@@ -171,9 +176,30 @@ export interface GenesisPreflight {
   haveSol: bigint;
 }
 
+/** Lamports a separate fee wallet must hold before genesis: Pump pays $HIVE's SOL fees to it, which fails on an unfunded account. */
+export const FEE_WALLET_MIN_LAMPORTS = 1_000_000n;
+
+/**
+ * The fee destination must be a plain wallet someone can sign for: on the ed25519 curve (a PDA has no key, so its fees
+ * could never be spent), not owned by a program, funded (rent), and not the $HIVE mint. The launch wallet itself (the
+ * normal case: 73ko launches and receives) passes trivially. Splits are permanent once set, so this runs before signing.
+ */
+export async function feeWalletProblems(connection: Connection, feeWallet: PublicKey, creator: PublicKey, hiveMint: PublicKey): Promise<string[]> {
+  const out: string[] = [];
+  const w = feeWallet.toBase58();
+  if (feeWallet.equals(creator)) return out; // the connected launch wallet: a funded wallet with a key by definition
+  if (!PublicKey.isOnCurve(feeWallet.toBytes())) out.push(`The fee wallet ${w} is a program address (PDA), not a wallet with a key: its fees could never be spent. Set NEXT_PUBLIC_HIVE_FEE_WALLET to a real wallet (normally the launch wallet).`);
+  if (feeWallet.equals(hiveMint)) out.push("The fee wallet is the $HIVE mint address.");
+  const info = await connection.getAccountInfo(feeWallet, "confirmed");
+  if (info && (!info.owner.equals(SystemProgram.programId) || info.data.length > 0 || info.executable)) out.push(`The fee wallet ${w} is owned by program ${info.owner.toBase58()}, not a plain wallet.`);
+  const bal = BigInt(await connection.getBalance(feeWallet, "confirmed"));
+  if (bal < FEE_WALLET_MIN_LAMPORTS) out.push(`The fee wallet ${w} holds ${fmtSol(bal)} SOL. Send it at least 0.01 SOL first (Pump cannot pay SOL fees to an unfunded account).`);
+  return out;
+}
+
 /** Read-only. Everything that can be checked before the first signature, as a list of problems (never throws on a finding). */
-export async function genesisPreflight(o: Pick<GenesisOptions, "connection" | "expectedGenesisHash" | "config" | "vault" | "hiveMint"> & { creator: PublicKey; state?: GenesisState | null }): Promise<GenesisPreflight> {
-  const { connection, config, vault, hiveMint, creator } = o;
+export async function genesisPreflight(o: Pick<GenesisOptions, "connection" | "expectedGenesisHash" | "config" | "feeWallet" | "hiveMint"> & { creator: PublicKey; state?: GenesisState | null }): Promise<GenesisPreflight> {
+  const { connection, config, feeWallet, hiveMint, creator } = o;
   const problems: string[] = [];
   const out: GenesisPreflight = { ok: false, problems, network: null, hiveFeeShareNeeded: false, needHive: 0n, haveHive: 0n, needSol: 0n, haveSol: 0n };
   const genesisHash = await connection.getGenesisHash();
@@ -190,6 +216,7 @@ export async function genesisPreflight(o: Pick<GenesisOptions, "connection" | "e
   const wantLauncher = net ? config.launchWallet[net] : undefined;
   if (wantLauncher && wantLauncher !== creator.toBase58()) problems.push(`This network's launch wallet is ${wantLauncher}; the connected wallet is ${creator.toBase58()}. Switch wallets.`);
   if (config.hive.mint && config.hive.mint !== hiveMint.toBase58()) problems.push(`The config names $HIVE ${config.hive.mint}, not ${hiveMint.toBase58()}.`);
+  problems.push(...(await feeWalletProblems(connection, feeWallet, creator, hiveMint)));
 
   try {
     out.hive = await checkHiveMint(connection, hiveMint);
@@ -199,16 +226,16 @@ export async function genesisPreflight(o: Pick<GenesisOptions, "connection" | "e
   }
   const wantCreator = net ? config.hive.creator[net] : undefined;
   try {
-    out.fee = await hiveFeeStatus(connection, hiveMint, vault, wantCreator ? new PublicKey(wantCreator) : undefined);
+    out.fee = await hiveFeeStatus(connection, hiveMint, feeWallet, wantCreator ? new PublicKey(wantCreator) : undefined);
     if (out.fee.state === "match") {
       if (out.fee.adminIsExpectedCreator === false) problems.push(`$HIVE's fee sharing is controlled by ${out.fee.admin}, not the expected creator wallet ${wantCreator}.`);
     } else {
       // Not set yet: the connected wallet sets it in the first approval, if it is the wallet allowed to.
       const me = creator.toBase58();
       const can = out.fee.state === "absent" ? out.fee.curveCreator === me : out.fee.admin === me && !out.fee.adminRevoked;
-      if (wantCreator && wantCreator !== me) problems.push(`$HIVE's fee sharing is not set to the vault yet, and only the $HIVE creator ${wantCreator} may set it. Connect that wallet.`);
-      else if (!can) problems.push(`$HIVE's creator fees do not go 100% to the vault yet, and the connected wallet cannot set that (${out.fee.detail}). Connect $HIVE's creator wallet.`);
-      else if (out.hive.stage !== "curve") problems.push("$HIVE has graduated: set its fee sharing (100% to the vault) on pump.fun first, then come back.");
+      if (wantCreator && wantCreator !== me) problems.push(`$HIVE's fee sharing is not set to the fee wallet yet, and only the $HIVE creator ${wantCreator} may set it. Connect that wallet.`);
+      else if (!can) problems.push(`$HIVE's creator fees do not go 100% to the fee wallet yet, and the connected wallet cannot set that (${out.fee.detail}). Connect $HIVE's creator wallet.`);
+      else if (out.hive.stage !== "curve") problems.push("$HIVE has graduated: set its fee sharing (100% to the fee wallet) on pump.fun first, then come back.");
       else out.hiveFeeShareNeeded = true;
     }
   } catch (e) {
@@ -248,7 +275,7 @@ interface Job {
 }
 
 export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]> {
-  const { connection, signer, config, store, vault, hiveMint } = o;
+  const { connection, signer, config, store, feeWallet, hiveMint } = o;
   const log = o.log ?? (() => {});
   const creator = signer.publicKey;
   const genesisHash = await connection.getGenesisHash();
@@ -262,7 +289,7 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
   // Nothing is saved or signed until every precondition holds.
   const pre = await genesisPreflight({ ...o, creator, state });
   if (!pre.ok) throw new GenesisError(`Preflight failed, nothing was signed:\n - ${pre.problems.join("\n - ")}`);
-  log(`$HIVE ${hiveMint.toBase58()} (${pre.hive!.stage}); fee sharing: ${pre.hiveFeeShareNeeded ? "not set yet, set in approval 1" : `-> vault (${pre.fee!.admin ?? "?"} controls it)`}`);
+  log(`$HIVE ${hiveMint.toBase58()} (${pre.hive!.stage}); fee sharing: ${pre.hiveFeeShareNeeded ? "not set yet, set in approval 1" : `-> fee wallet (${pre.fee!.admin ?? "?"} controls it)`}`);
   state ??= { version: 1, genesisHash, creator: creator.toBase58(), coins: {} };
   state.hiveMint = hiveMint.toBase58();
   const save = () => store.save(state!);
@@ -411,7 +438,7 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
     const mint = new PublicKey(coin.mint);
     const existed = await curveExists(mint);
     const needCreate = !existed && (await priorOutcome(connection, coin.create)) !== "landed";
-    const want = pairedShareholders(creator, vault, t.treasuryShareBps);
+    const want = pairedShareholders(creator, feeWallet, t.treasuryShareBps);
     const fee = needCreate ? "absent" : await sharingConfigState(mint, want);
     if (fee === "mismatch") throw new GenesisError(`${coin.symbol}'s fee sharing exists but differs from the config (${want.map((w) => `${w.address.toBase58()}:${w.shareBps}`).join(", ")}). Stopping: fix it by hand and rerun.`);
     const devBuy = toBaseUnits(t.devBuySol, 9) > 0n || toBaseUnits(t.devBuyHive, 6) > 0n;
@@ -425,12 +452,12 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
   const batch1: Job[] = [];
   const deferredFee = new Set<string>();
   if (pre.hiveFeeShareNeeded) {
-    const ixs = await buildHiveFeeShareInstructions(connection, hiveMint, creator, vault);
-    if (ixs.length) batch1.push({ label: "$HIVE fee sharing -> 100% vault", ixs, units: 300_000, signers: [], records: [recordTo(null, "hiveFeeShare")] });
+    const ixs = await buildHiveFeeShareInstructions(connection, hiveMint, creator, feeWallet);
+    if (ixs.length) batch1.push({ label: "$HIVE fee sharing -> 100% fee wallet", ixs, units: 300_000, signers: [], records: [recordTo(null, "hiveFeeShare")] });
   }
   for (const p of plans.filter((x) => x.needCreate)) {
     const create: Job = { label: `${p.coin.symbol} create`, ixs: await createInstructions(p.coin), units: 300_000, signers: [mintKeypairOf(p.coin)], records: [recordTo(p.coin, "create")], after: () => (p.coin.mintSecret = undefined) };
-    const fee: Job = { label: `${p.coin.symbol} fee sharing`, ixs: await pairedFeeShareInstructions({ creator, mint: p.mint, hiveMint, quoteTokenProgram, treasury: vault, treasuryShareBps: p.t.treasuryShareBps }), units: 300_000, signers: [], records: [recordTo(p.coin, "feeShare")] };
+    const fee: Job = { label: `${p.coin.symbol} fee sharing`, ixs: await pairedFeeShareInstructions({ creator, mint: p.mint, hiveMint, quoteTokenProgram, treasury: feeWallet, treasuryShareBps: p.t.treasuryShareBps }), units: 300_000, signers: [], records: [recordTo(p.coin, "feeShare")] };
     // Fee sharing can only ride with its create (the coin must exist when the wallet simulates it); else approval 2.
     if (fits(merge(create, fee))) batch1.push(merge(create, fee));
     else {
@@ -450,21 +477,21 @@ export async function runGenesis(o: GenesisOptions): Promise<GenesisReportRow[]>
     const feeNow = deferredFee.has(p.coin.symbol) ? "absent" : p.needCreate ? "match" : p.fee;
     // Dev buy BEFORE fee sharing in the same batch: setting fee sharing changes the curve's creator (to the sharing config),
     // which would invalidate a dev buy built before it lands. The fee-sharing transaction starts with a sweep, so the dev
-    // buy's creator fee is split creator/vault like every later one.
+    // buy's creator fee is split creator/fee wallet like every later one.
     if (p.needDevBuy) {
       const sol = toBaseUnits(p.t.devBuySol, 9);
       const ixs = sol > 0n ? await multiHopDevBuy(p.mint, sol, solBefore) : await hiveDevBuy(p.mint, new BN(toBaseUnits(p.t.devBuyHive, 6).toString()));
       solBefore += sol;
       batch2.push({ label: sol > 0n ? `${p.coin.symbol} dev buy (${p.t.devBuySol} SOL -> $HIVE -> ${p.coin.symbol})` : `${p.coin.symbol} dev buy (${p.t.devBuyHive} $HIVE)`, ixs, units: sol > 0n ? 600_000 : 400_000, signers: [], records: [recordTo(p.coin, "devBuy")] });
     }
-    if (feeNow === "absent") batch2.push({ label: `${p.coin.symbol} fee sharing`, ixs: await pairedFeeShareInstructions({ creator, mint: p.mint, hiveMint, quoteTokenProgram, treasury: vault, treasuryShareBps: p.t.treasuryShareBps }), units: 300_000, signers: [], records: [recordTo(p.coin, "feeShare")] });
+    if (feeNow === "absent") batch2.push({ label: `${p.coin.symbol} fee sharing`, ixs: await pairedFeeShareInstructions({ creator, mint: p.mint, hiveMint, quoteTokenProgram, treasury: feeWallet, treasuryShareBps: p.t.treasuryShareBps }), units: 300_000, signers: [], records: [recordTo(p.coin, "feeShare")] });
   }
   await runBatch("dev buys", batch2);
 
   // ---- verify and register ---------------------------------------------------------------------------------------------
   const rows: GenesisReportRow[] = [];
   for (const p of plans) {
-    const want = pairedShareholders(creator, vault, p.t.treasuryShareBps);
+    const want = pairedShareholders(creator, feeWallet, p.t.treasuryShareBps);
     if ((await sharingConfigState(p.mint, want)) !== "match") throw new GenesisError(`${p.coin.symbol}: fee sharing is not ${want.map((w) => `${w.address.toBase58()}:${w.shareBps}`).join(", ")} after the run. Rerun.`);
     if (!p.coin.registered && o.register && p.coin.create) {
       p.coin.registered = await o.register({ mint: p.coin.mint, signature: p.coin.create.signature, name: p.coin.name, symbol: p.coin.symbol, uri: p.coin.uri });

@@ -15,7 +15,7 @@ export default function Page() {
         <h2>What a cycle does</h2>
         <p>Collect fees, rank, commit the selection on-chain, buy, burn, close. The <a href="/flywheel">Flywheel</a> page shows the current step and the <a href="/activity">Activity</a> page lists every transaction.</p>
         <h2>For developers</h2>
-        <p>The repository contains the vault program, ranking engine, keeper, indexer and this site. Setup and deployment steps are in its README.</p>
+        <p>The repository contains the ranking engine, indexer, the burn page (buyback and burn from the dev wallet), this site, and an on-chain vault program that is not deployed. Setup and deployment steps are in its README.</p>
       </div>
     </>
   );

@@ -1,9 +1,9 @@
 /**
  * OPT-IN HELPER. Builds the transaction that makes $HIVE's creator route 100% of $HIVE's Pump.fun creator fees to the Hive
- * vault PDA. It has two modes and nothing else:
+ * fee wallet (HIVE_FEE_WALLET, a plain wallet; no program). It has two modes and nothing else:
  *
  *   build (any cluster, default): prints the UNSIGNED transaction (base64) for the creator wallet to sign elsewhere.
- *     I_AM_THE_CREATOR=<creator wallet address> SOLANA_RPC_URL=... HIVE_MINT=... NEXT_PUBLIC_HIVE_PROGRAM_ID=... \
+ *     I_AM_THE_CREATOR=<creator wallet address> SOLANA_RPC_URL=... HIVE_MINT=... HIVE_FEE_WALLET=... \
  *       pnpm exec tsx scripts/hive-fee-share.ts
  *   sign-devnet (devnet tests only): signs and sends with a throwaway keypair file, and only if that key is exactly the
  *     creator of $HIVE on the curve (or its fee-sharing admin). Refuses any other cluster or key.
@@ -24,7 +24,7 @@ async function main() {
   const connection = new Connection(need("SOLANA_RPC_URL"), "confirmed");
   const net = networkOf(await connection.getGenesisHash());
   const hive = new PublicKey(need("HIVE_MINT"));
-  const vault = PublicKey.findProgramAddressSync([Buffer.from("sol_vault")], new PublicKey(need("NEXT_PUBLIC_HIVE_PROGRAM_ID")))[0];
+  const vault = new PublicKey(process.env.HIVE_FEE_WALLET ?? need("NEXT_PUBLIC_HIVE_FEE_WALLET")); // the fee wallet
 
   let creator: PublicKey;
   let keypair: Keypair | undefined;
@@ -36,9 +36,9 @@ async function main() {
     creator = new PublicKey(need("I_AM_THE_CREATOR"));
   }
   const status = await hiveFeeStatus(connection, hive, vault);
-  console.log(`network ${net}  $HIVE ${hive.toBase58()}  creator wallet ${creator.toBase58()}  vault ${vault.toBase58()}\ncurrent: ${status.state}: ${status.detail}`);
+  console.log(`network ${net}  $HIVE ${hive.toBase58()}  creator wallet ${creator.toBase58()}  fee wallet ${vault.toBase58()}\ncurrent: ${status.state}: ${status.detail}`);
   const ixs = await buildHiveFeeShareInstructions(connection, hive, creator, vault); // throws unless creator is really $HIVE's creator/admin
-  if (ixs.length === 0) return console.log("Nothing to do: fee sharing already goes 100% to the vault.");
+  if (ixs.length === 0) return console.log("Nothing to do: fee sharing already goes 100% to the fee wallet.");
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
   const tx = new VersionedTransaction(new TransactionMessage({ payerKey: creator, recentBlockhash: blockhash, instructions: [ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }), ...ixs] }).compileToV0Message());
   const sim = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });

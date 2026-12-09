@@ -23,7 +23,8 @@ async function main() {
   const ready = readiness(env);
   const urls = rpcUrls(env);
   const keeper = keeperKeypair(env);
-  if (ready.mode !== "live" || !env.DATABASE_URL || !keeper) {
+  // Legacy program keeper: idle unless the hive-vault program is configured (the mainnet launch has none).
+  if (ready.mode !== "live" || !env.NEXT_PUBLIC_HIVE_PROGRAM_ID || !env.DATABASE_URL || !keeper) {
     log.warn({ blockers: ready.blockers, database: !!env.DATABASE_URL, keypair: !!keeper }, "Keeper idle: protocol is not live or keeper credentials are missing.");
     health.lastOutcome = "idle";
     return void setInterval(() => (health.lastTickAt = Date.now()), 10_000);

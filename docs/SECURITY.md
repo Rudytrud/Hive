@@ -1,5 +1,29 @@
 # Security and trust assumptions
 
+## Mainnet plan (Dec 2026): no program, burns by hand from the dev wallet
+
+The sections after this one describe the vault program, which is **not deployed** for the launch. What holds now:
+
+* **Fee routing is Pump.fun's.** $HIVE, BEE and HONEY each have a Pump fee-sharing config with one shareholder, the dev wallet
+  (73ko…), at 100%; Pump revokes the sharing admin when it is set, so the routing is permanent. Coins launched on the site send
+  their 20% treasury share to the same wallet the same way.
+* **Nothing forces the burns.** The dev wallet is a normal wallet that also holds the dev's own funds. Buybacks happen when the
+  dev runs `/admin/burn`; how much and when is his call. The page suggests 100% of $HIVE's creator fees plus 20% of each
+  coin's, and every claim, buy and burn is a public transaction from that wallet.
+* **The burn page holds no key and has no privileges.** It builds transactions in the browser for the connected wallet and
+  refuses any wallet but the fee wallet. It only builds Pump fee distributions, Pump/PumpSwap buys (exact-in, with a
+  minimum out) and SPL burns of what was bought. The server side is a read-only ranking endpoint.
+* **No bot key exists.** Nothing on a server can move the fees. The legacy keeper and its cron route stay idle without a
+  program ID.
+* **Ranking** depends on the off-chain index (`DATABASE_URL`): with a wrong or stale index the page could pick the wrong top 3,
+  which the dev sees before he signs (buyers, score and reason per coin).
+* **Slippage:** each buy's minimum out is the simulated amount less the chosen slippage (default 1%), scaled for earlier buys
+  in the same batch. A sandwich could take up to that margin.
+
+---
+
+# Legacy: the vault program
+
 **Status: not audited. Not deployed. Do not fund the vault until an independent review is complete.**
 
 ## What the program enforces

@@ -92,6 +92,9 @@ export function hiveNeededForDevBuys(cfg: GenesisConfig, slippagePct = 3): bigin
 
 /** Fee-share recipients for a paired coin; a 0 bps holder is dropped (Pump rejects zero shares). */
 export function pairedShareholders<T>(creator: T, treasury: T, treasuryShareBps: number): { address: T; shareBps: number }[] {
+  // Fee wallet = launch wallet (mainnet: both 73ko): one shareholder with 100%. The sharing config is still set, so each
+  // coin's fees are distributed per mint and /admin/burn can count exactly 20% of each coin's fees (and 100% of $HIVE's).
+  if (String(creator) === String(treasury)) return [{ address: creator, shareBps: 10_000 }];
   return [
     { address: creator, shareBps: 10_000 - treasuryShareBps },
     { address: treasury, shareBps: treasuryShareBps },

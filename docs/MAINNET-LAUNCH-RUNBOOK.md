@@ -1,5 +1,94 @@
 # Mainnet launch runbook
 
+## Current plan (Dec 9 2026, Pip's decision): no program, no bot, fees to the dev wallet, burns by hand
+
+Hive launches **without its own Solana program** and **without a keeper bot holding a key**. Everything Hive does on-chain
+goes through Pump.fun's own programs:
+
+* **Fees go to the dev wallet** `73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw` (`NEXT_PUBLIC_HIVE_FEE_WALLET`; on mainnet-beta
+  that address is also the default when the variable is unset). It is also $HIVE's creator and the genesis launch wallet.
+* **Fee sharing still gets set**, each with one shareholder, the dev wallet, at 100%: $HIVE in genesis approval 1, BEE and HONEY in
+  approval 2 (`pairedShareholders` turns "80% creator / 20% fee wallet" into one 100% entry when they are the same
+  wallet). The fees would reach 73ko without it, but then every SOL-quoted coin 73ko ever created would share one
+  creator vault, and $HIVE's fees could not be told apart. With a sharing config, each coin's fees are distributed per mint,
+  so the burn page can count exactly 100% of $HIVE's and 20% of BEE/HONEY's. Coins launched on the site keep their
+  80% creator / 20% fee-wallet split.
+* **Buyback and burn is done by Pip** on **`/admin/burn`** (not linked anywhere, `noindex`), signed in his own browser
+  wallet. The page refuses any wallet other than the fee wallet. Section "Burn page" below.
+* The vault program (`programs/hive-vault`), the keeper (`services/keeper`) and the `/api/cron/keeper` route stay in the repo
+  as legacy. They stay idle unless `NEXT_PUBLIC_HIVE_PROGRAM_ID` is set. **Sections 0-3 and 5-7 below apply only if the
+  program is ever deployed; skip them for this launch.**
+
+### Launch day (current plan)
+
+1. **Before:** the site is deployed with prelaunch on, and `https://hivelaunch.fun/genesis/{bee,honey}.{json,png}` load (Pump
+   reads the metadata URI at create time). Nothing to deploy on-chain.
+2. **Pip launches $HIVE on Proxima** from `73koKS…hZMw` with the settings in 4b, then sends the mint (CA).
+3. **The assistant tells Pip, then sets Vercel Production env** (Pip does not need to touch Vercel):
+   `NEXT_PUBLIC_HIVE_MINT=<CA>`, `NEXT_PUBLIC_HIVE_FEE_WALLET=73koKSmCCZpaRkx4hKoB54m3FYxCnQSSpwDqSYukhZMw` (explicit, though it is
+   also the mainnet default), `NEXT_PUBLIC_GENESIS_UI=true`, then redeploys.
+4. **Pip runs genesis on `/launch/genesis`** with `73koKS…hZMw`: **Check $HIVE**, then **two approvals**:
+   * approval 1 (3 transactions): $HIVE fee sharing -> 100% to 73ko (`965 B`), create BEE, create HONEY;
+   * approval 2 (4 transactions): BEE dev buy (0.5 SOL -> $HIVE -> BEE), BEE fee sharing (100% to 73ko, `1,008 B`), HONEY
+     dev buy, HONEY fee sharing.
+   Write down the BEE and HONEY mints. The checks are unchanged: $HIVE mint check (live Pump coin, SOL-quoted, not Mayhem or
+   Cashback, no freeze authority), the SOL balance preflight, the fee-share status check, the idempotent rerun, and the
+   two-approval flow.
+5. **Then:** set `NEXT_PUBLIC_GENESIS_UI=false` and `NEXT_PUBLIC_PRELAUNCH_MODE=false` (Production), redeploy. The indexer finds
+   BEE and HONEY by itself (every curve quoted in $HIVE).
+6. **Burns:** Pip opens `/admin/burn` whenever he wants to buy back and burn (say daily, or after volume). There is no bot to
+   start.
+
+### Burn page (`/admin/burn`)
+
+1. **Check** (read-only): for $HIVE and every indexed coin quoted in $HIVE (plus BEE/HONEY from this browser's genesis
+   record), it simulates Pump's creator-fee distribution and shows what each would pay 73ko now; shows 73ko's SOL and
+   $HIVE; and shows the top 3 with each coin's real buyers, score and why the others are out.
+2. **Suggested budget** = 100% of $HIVE's creator fees (SOL) + 20% of each launchpad coin's creator fees (paid in $HIVE; for
+   BEE/HONEY 73ko receives 100%, so 20% of that; for a site launch 73ko receives only the 20%, so all of it). Editable,
+   together with a SOL reserve (default 0.05 SOL, never spent) and max slippage (default 1%).
+3. **Claim**: 1 approval, only if something is owed (all distributions packed, 1 transaction on devnet for 3 coins, 1,183 B).
+4. **Buy and burn**: 1 approval for all transactions. Split: 50% buys and burns $HIVE; 50% buys and burns the top 3 (3 coins:
+   16.67% each; 2: 25% each; 1: 50%; 0: that half is not spent). Rounding dust goes to $HIVE. The same split applies to the SOL amount and to the
+   $HIVE amount. Transactions: `SOL -> $HIVE + burn` together with the burn of the $HIVE half (997 B), then per coin
+   `$HIVE -> coin + burn` (964 B) and `SOL -> $HIVE -> coin + burn` (one Pump multi-hop, 1,114 B). With 2 coins that is 5
+   transactions, 3 coins 7, 0 coins 1. Each is self-contained, so the wallet can simulate all of them before any lands; each
+   later buy's minimum out allows for the earlier buys in the batch on the same market.
+5. **Burn slippage leftovers** (optional, 1 small approval): swaps are exact-in, so each transaction burns the swap's
+   guaranteed minimum. What it got above that (about the slippage %, read from the landed transactions) is burned here.
+
+So a normal burn is **2 approvals** (claim, then buy and burn), plus 1 optional approval for leftovers.
+
+**How the top 3 is chosen** (`services/ranking`, `buyers-volume-v1`, unchanged): over the indexer's last ~216,000 slots (about
+24 hours) of trades, a *real buyer* is a wallet other than the coin's creator and other than the fee wallet, whose net $HIVE
+buys (buys minus sells) reach 1 $HIVE. Volume = sum of real buyers' net buys, capped at 50,000 $HIVE per buyer. Score =
+real buyers x integer sqrt(volume). Eligible: quoted directly in $HIVE, not Mayhem, not blocklisted, at least 9,000 slots (about 1
+hour) old, at least 25 real buyers. Ties go to the older coin, then the lower mint. Top 3 by score; the page skips a coin that
+cannot be bought right now (no route, for example a cashback pool) and takes the next. Without the index (`DATABASE_URL`)
+no coin qualifies and the top-3 half is not spent.
+
+**Launch-day SOL for 73ko (current plan):**
+
+| Item | SOL |
+| --- | --- |
+| Proxima $HIVE create (rent + fees, excluding Pip's own dev buy) | ≈ 0.02 |
+| Genesis: 2 x 0.5 SOL dev buys | 1.00 |
+| Genesis: rent + fees (2 coins, 3 fee-sharing configs, priority fees) | ≈ 0.02-0.03 (0.020 measured on devnet; the preflight asks for 1.09 in total) |
+| First fee claim of $HIVE (one-time: Pump's minimum distributable fee, 329,600 lamports on devnet) | ≈ 0.0004 |
+| Burn-page transaction fees and token accounts (first burn creates BEE/HONEY accounts) | ≈ 0.01 |
+| **Total** | **≈ 1.06 SOL, have 1.2 SOL** (plus Pip's $HIVE dev buy) |
+
+No program deploy (previously ≈ 3.06 SOL net, 6 SOL float), no keeper key, no vault seed.
+
+**Not tested on devnet** (cannot be): graduated $HIVE or coins (PumpSwap pools; the route code is the same Pump multi-hop
+and resolves the pool, but no devnet pool was exercised), real mainnet volume, mainnet priority-fee behaviour, and the
+browser-wallet UI itself (the transactions were tested with the same library and a throwaway keypair:
+`apps/web/scripts/devnet-burn.ts`).
+
+---
+
+## Legacy: launching with the vault program (not the current plan)
+
 Everything below was exercised on devnet (program `BsnfitS7oiXwc4nxgQcJLX47LDAhBy2RKA9cPkjtZrtn`, see
 [DEVNET-FUNCTIONAL-RUN.md](DEVNET-FUNCTIONAL-RUN.md)). Mainnet uses real money: do the pre-audit checklist first,
 and do every signing step yourself. No script in this repo signs mainnet transactions; `services/keeper/scripts/devnet*.ts`
@@ -162,18 +251,18 @@ Launch $HIVE with these settings. Anything not listed can be whatever Pip likes.
 | Proxima setting | Value | Why |
 | --- | --- | --- |
 | Pair / quote | **SOL** (a normal Pump.fun bonding-curve coin) | Hive's paired coins are quoted in $HIVE; $HIVE itself must be SOL-quoted. |
-| Creator wallet | `73koKS...hZMw` | It is the only wallet that can later point $HIVE's fees at the vault. |
+| Creator wallet | `73koKS...hZMw` | It receives the fees and is the only wallet that can set $HIVE's fee sharing. |
 | **Mayhem Mode** | **OFF** | Pump rejects a Mayhem coin as a quote token, so BEE/HONEY could not be created (genesis refuses it). |
 | **Trader Cashback** | **OFF** | Cashback pools only trade through the Pump v1 route the vault does not use. After graduation the keeper could not buy $HIVE (`canBuyHive` is false): the flywheel stops. Genesis refuses it. |
 | **Tokenized Agent** | **OFF** | Per Pip: it would fight the vault/keeper design (it takes over how creator fees are handled). Keep it off so Step 4 is the only thing that sets $HIVE fees. |
 | Token extensions / freeze authority | none (Pump's default) | `initialize` refuses a mint with a freeze authority, PermanentDelegate, TransferHook, TransferFeeConfig, NonTransferable or DefaultAccountState. |
-| Creator fee sharing at launch | leave as default (creator receives fees); do **not** configure sharing in Proxima | The genesis page sets it in its first approval (100% to the vault PDA), on Pump's own program. |
+| Creator fee sharing at launch | leave as default (creator receives fees); do **not** configure sharing in Proxima | The genesis page sets it in its first approval (100% to the fee wallet, 73ko), on Pump's own program. |
 | Dev buy | Pip's choice. Genesis does not need any $HIVE in the wallet: BEE and HONEY's dev buys are paid in SOL (0.5 SOL each, routed SOL -> $HIVE -> coin). | |
 
 Read-only guard: genesis checks all of these before signing anything. It fails with the reason (no curve on this cluster, not
 SOL-quoted, Mayhem, Cashback, freeze authority or bad extension, or Pump would not accept the coin as a quote token).
 
-### 4c. Launch order
+### 4c. Launch order (LEGACY, program path: for the current plan see "Launch day" at the top)
 
 1. **Deploy the program** (section 2). The vault PDA (`["sol_vault"]` of the program id) has an address
    from now on. Set `NEXT_PUBLIC_HIVE_PROGRAM_ID` and `NEXT_PUBLIC_TREASURY_PDA` (the genesis page checks the second is the

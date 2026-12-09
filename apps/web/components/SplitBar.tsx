@@ -17,8 +17,8 @@ export function SplitBar() {
         ))}
       </div>
       <figcaption className="mt-3 max-w-[68ch] text-sm leading-relaxed text-muted">
-        Each cycle spends what the vault holds above rent, up to the per-cycle cap. Half buys $HIVE. The other half is split evenly across the selected tokens: {slot}% each with three,
-        {PROTOCOL.ecosystemSharePct / 2}% each with two, all {PROTOCOL.ecosystemSharePct}% with one. With no eligible token that half stays in the vault for the next cycle. Rounding dust goes to $HIVE.
+        Each burn spends the amount the dev chooses (suggested: all of $HIVE's creator fees plus the treasury share of every other coin's). Half buys $HIVE. The other half is split evenly across the selected tokens: {slot}% each with three,
+        {PROTOCOL.ecosystemSharePct / 2}% each with two, all {PROTOCOL.ecosystemSharePct}% with one. With no eligible token that half is not spent. Rounding dust goes to $HIVE.
       </figcaption>
     </figure>
   );

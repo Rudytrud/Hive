@@ -132,9 +132,9 @@ describe("genesis preflight and run (existing $HIVE)", () => {
   };
   const opts = (connection: any, st: GenesisState, extra: object = {}) => {
     let saved = st;
-    return { connection, expectedGenesisHash: "G", signer: { publicKey: creator.publicKey, signAll: async (t: any) => t }, config: cfg, vault, hiveMint: hive, store: { load: () => saved, save: (x: GenesisState) => (saved = x) }, ...extra };
+    return { connection, expectedGenesisHash: "G", signer: { publicKey: creator.publicKey, signAll: async (t: any) => t }, config: cfg, feeWallet: vault, hiveMint: hive, store: { load: () => saved, save: (x: GenesisState) => (saved = x) }, ...extra };
   };
-  const pre = (connection: any, st: GenesisState | null, extra: object = {}) => genesisPreflight({ connection, expectedGenesisHash: "G", config: cfg, vault, hiveMint: hive, creator: creator.publicKey, state: st, ...extra });
+  const pre = (connection: any, st: GenesisState | null, extra: object = {}) => genesisPreflight({ connection, expectedGenesisHash: "G", config: cfg, feeWallet: vault, hiveMint: hive, creator: creator.publicKey, state: st, ...extra });
 
   it("a finished run sends nothing and reports both coins as existing", async () => {
     const st = state();
@@ -183,11 +183,11 @@ describe("genesis preflight and run (existing $HIVE)", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("stops when $HIVE's fees do not go 100% to the vault", async () => {
+  it("stops when $HIVE's fees do not go 100% to the fee wallet", async () => {
     const st = state();
     const { connection, send } = chain(st);
     vi.mocked(hiveFeeStatus).mockResolvedValue({ ...okFee, state: "absent", detail: "No fee-sharing config" });
-    await expect(runGenesis(opts(connection, st))).rejects.toThrow(/do not go 100% to the vault/);
+    await expect(runGenesis(opts(connection, st))).rejects.toThrow(/do not go 100% to the fee wallet/);
     expect(send).not.toHaveBeenCalled();
   });
 
