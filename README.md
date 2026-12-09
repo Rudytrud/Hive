@@ -53,5 +53,5 @@ pnpm dev           # site at http://localhost:3000, prelaunch mode by default
 4. Create the database: run `packages/database/migrations/*.sql` on Postgres.
 5. Set the variables from `.env.example` in Vercel (site) and on the VPS (`/etc/hive/.env`, keeper key at `/etc/hive/keeper.json`, chmod 600).
 6. `docker compose -f infrastructure/docker-compose.yml up -d` on the VPS. Keep `KEEPER_DRY_RUN=true` until rankings look right.
-7. Launching $HIVE together with its paired coins (Bee, Honey; `config/genesis-paired-tokens.json`): see runbook section 4b (`/launch/genesis`, off unless `NEXT_PUBLIC_GENESIS_UI=true`).
+7. $HIVE is launched by Pip with Proxima (Pump.fun, SOL-paired); Hive launches only its paired coins (Bee, Honey; `config/genesis-paired-tokens.json`) quoted in that existing $HIVE: see runbook section 4 (`/launch/genesis`, off unless `NEXT_PUBLIC_GENESIS_UI=true`).
 8. Set `NEXT_PUBLIC_PRELAUNCH_MODE=false`. The site stays in prelaunch anyway if the mint, program, treasury or RPC is missing.

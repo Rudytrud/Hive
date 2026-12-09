@@ -1,4 +1,6 @@
-# Devnet genesis run (Dec 8 2026)
+# Devnet genesis run (Dec 8-9 2026)
+
+Sections A-C below are the earlier design (genesis created $HIVE). **Section D is the current plan**: $HIVE launched outside Hive (Proxima), genesis launches only the paired coins.
 
 Throwaway deployer `DmCmU8B9zmQH334k5MfXTDELbiymjoWtBRKHVq79b6Wc`, Hive vault `H1jQ9FwqrJNyoyU8RfkWcSrYx2s3gcZ7ZeBNay7pW3Wp`,
 script `apps/web/scripts/genesis-launch.ts`. Explorer links use `?cluster=devnet`.
@@ -50,3 +52,16 @@ restore-from-file flow (documented as operational limits in runbook 4b).
 * The `/launch/genesis` page with a real browser wallet (it builds, renders and shares its code path with the script).
 * Mainnet (by design), and a Jito bundle.
 * Interrupted-mid-step resume against a live chain beyond the BEE case above; the unit tests cover resume with mocks.
+
+## D. Proxima plan: stand-in $HIVE created OUTSIDE genesis, then paired coins only (Dec 9 2026)
+
+Throwaway keys only (never Pip's wallet): creator `ETZpEw26kvZeqdNcYGydZDpBbXHxDNwEhDG8RWyJN6SN`, second launch wallet
+`GopsEUeupgXVk62Do44h6tKNCGjVCDz8gsX1iRkKFwQq`. Log: `/workspace/hive-devnet/genesis/proxima-e2e.log`.
+
+1. `scripts/devnet-standin-hive.ts` creates "Proxima Stand-in Hive" `CyEgDxijj13kJ49wbHipG8GyL4sTh8Ta7o7qKzLpnauJ` (plain SOL-quoted Pump coin, 0.2 SOL dev buy) with the creator key.
+2. `hive-fee-status.ts`: `ABSENT` (fees still go to the creator); with `EXPECTED_CREATOR` it confirms the creator is the curve's creator.
+3. `hive-fee-share.ts` as a different wallet is refused ("not $HIVE's creator"); in build mode it prints the unsigned transaction; `--sign-devnet` with the creator's throwaway key landed: [tx](https://explorer.solana.com/tx/3B2CSsjyxEgp4ARe3TDXZB3DdUzXvHBuZUaFkahQbVMPRbkkoDrSYaEeRANNV1buYAkpZnoNRy5tprpqFVxQ3KZg?cluster=devnet). Status then `MATCH`, admin = expected creator; a second run is a no-op.
+4. Genesis (`HIVE_MINT=CyEg...`, BEE dev buy 1000 $HIVE, HONEY 0): BEE `5DoPbFge7n8HBBxS9DLW4ykP2hhQPa7ZQe2azD4NZbJT`, HONEY `4nG4JFGYdJpnEBtFVunpEnHN9FHaXhZeF5DkvxW1dcFe` (create, dev buy, fee share all landed); the rerun sent nothing and reported both as `existed`. Both curves read back as quoted in the stand-in $HIVE, not complete, not Mayhem.
+5. Funding path, second wallet with no $HIVE: without the flag the preflight stopped before signing ("dev buys need 1050000000 base units, wallet holds 0"). With `BUY_HIVE_SOL=0.05` it bought $HIVE, re-checked, then launched BEE `FQ8Fx9ZjF3hzEbqjCUkDkqaapFLJbKmZtVv5jqxGxq3X` and HONEY `5DYAkGDDizr7tyZb6Roqzk3GpkHHTVa3Q4PnZvm9dVTn`.
+
+Not done: the site/indexer pick-up check against this stand-in (the local Postgres no longer exists and the hosted preview's indexer is configured for its own $HIVE, `8yQu...`). The on-chain fact the indexer keys on, each curve's `quoteMint` equal to the configured $HIVE, was read back for all four coins.
