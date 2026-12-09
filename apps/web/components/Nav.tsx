@@ -40,6 +40,7 @@ export function Nav() {
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
+    <>
     <header data-scrolled={scrolled || undefined} className={`site-nav fixed inset-x-0 top-0 z-40 border-b transition-[background-color,backdrop-filter,border-color] duration-500 ${scrolled || open ? "border-line bg-page/80 backdrop-blur-xl backdrop-saturate-150" : "border-transparent bg-transparent"}`}>
       <div className="site-nav__bar shell flex items-center gap-6">
         <Link href="/" aria-label="Hive home" className="shrink-0">
@@ -67,24 +68,30 @@ export function Nav() {
           </svg>
         </button>
       </div>
-
-      {open && (
-        <div id="mobile-menu" className="fixed inset-x-0 bottom-0 top-[5.5rem] z-40 overflow-y-auto bg-page lg:hidden">
-          <nav aria-label="Mobile" className="shell flex flex-col py-4">
-            {LINKS.map((l) => (
-              <Link key={l.href} href={l.href} aria-current={active(l.href) ? "page" : undefined} className={`display flex min-h-16 items-center border-b border-line text-[2rem] ${active(l.href) ? "text-amber" : "text-ink"}`}>
-                {l.label}
-              </Link>
-            ))}
-            <div className="mt-8 flex flex-col gap-3">
-              <Link href="/launch" className="btn btn-quiet w-full">
-                Launch Token
-              </Link>
-              <WalletButton fullWidth />
-            </div>
-          </nav>
-        </div>
-      )}
     </header>
+
+    {/* Outside <header> on purpose. The header has a view-transition-name and, once the menu
+        is open, backdrop-filter; either one makes it the containing block for position:fixed
+        descendants. Inside it, this panel's top-[5.5rem] and bottom-0 both resolved against the
+        header's bottom edge, so the panel was 0px tall (the X showed, no links did).
+        z-30 keeps the panel under the header bar (z-40, which holds the X) and above page content. */}
+    {open && (
+      <div id="mobile-menu" className={`fixed inset-x-0 bottom-0 z-30 overflow-y-auto overscroll-contain bg-page lg:hidden ${scrolled ? "top-[calc(4.5rem+1px)]" : "top-[calc(5.5rem+1px)]"}`}>
+        <nav aria-label="Mobile" className="shell flex flex-col py-4">
+          {LINKS.map((l) => (
+            <Link key={l.href} href={l.href} onClick={() => setOpen(false)} aria-current={active(l.href) ? "page" : undefined} className={`display flex min-h-16 items-center border-b border-line text-[2rem] ${active(l.href) ? "text-amber" : "text-ink"}`}>
+              {l.label}
+            </Link>
+          ))}
+          <div className="mt-8 flex flex-col gap-3">
+            <Link href="/launch" onClick={() => setOpen(false)} className="btn btn-quiet w-full">
+              Launch Token
+            </Link>
+            <WalletButton fullWidth />
+          </div>
+        </nav>
+      </div>
+    )}
+    </>
   );
 }
