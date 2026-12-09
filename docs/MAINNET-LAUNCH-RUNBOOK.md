@@ -64,7 +64,7 @@ behind after a failed deploy, `solana program close <BUFFER>` returns the rent.
 
 ## 4. $HIVE
 
-1. Launch $HIVE on Pump.fun from Pip's wallet (SOL-quoted). Record the mint.
+1. Launch $HIVE on Pump.fun from Pip's wallet (SOL-quoted). Record the mint. (To launch $HIVE and its paired coins together, use section 4b instead of steps 1-2.)
 2. Route its creator fees to the vault: create the fee-sharing config and set the vault PDA
    (`["sol_vault"]` of the program) as the only shareholder. `scripts/devnet-fee-sharing.ts` shows the exact
    instructions; on mainnet sign them in your wallet (or adapt the script behind a hardware signer).
@@ -72,48 +72,77 @@ behind after a failed deploy, `solana program close <BUFFER>` returns the rent.
 
 The coins to launch with $HIVE are listed in `config/genesis-paired-tokens.json` (any number; currently **Bee / BEE** and
 **Honey / HONEY**). Names and tickers are final; their images, descriptions and metadata (`apps/web/public/genesis/*`)
-are **placeholders**: replace them and set real `devBuyHive` sizes before launch. Do this after sections 3 and 5, with
-the site live (`NEXT_PUBLIC_PRELAUNCH_MODE` off) so each coin registers on `/api/launch/confirm`.
+are **placeholders**. The run **refuses to start on mainnet while any `placeholder` / `placeholderMetadata` flag is
+true**: replace the metadata, remove the flags, and set real dev-buy sizes first. Review the config in the PR.
 
-Two ways, same code (`apps/web/lib/genesis.ts`):
+**Order matters.** `initialize` (section 5) needs the $HIVE mint to exist, and the live site needs `NEXT_PUBLIC_HIVE_MINT`.
+So for a fresh launch genesis runs right after the deploy (section 3), *before* initialize, with the site still in prelaunch:
 
-* **Admin page** `/launch/genesis` (hidden unless `NEXT_PUBLIC_GENESIS_UI=true`; turn it off again afterwards). Connect the
-  launch wallet, tick "I reviewed", press the button, approve each wallet prompt. Progress is kept in the browser's
-  localStorage (and downloadable); press the button again to resume.
-* **Devnet rehearsal script** `apps/web/scripts/genesis-launch.ts` (refuses anything but devnet; no script signs mainnet).
+1. Deploy the program (section 3). The vault PDA (`["sol_vault"]`) already has an address; set `NEXT_PUBLIC_HIVE_PROGRAM_ID`
+   and `NEXT_PUBLIC_TREASURY_PDA` (the page checks the second is the first's vault PDA) and `NEXT_PUBLIC_GENESIS_UI=true`.
+   Leave `NEXT_PUBLIC_HIVE_MINT` unset and prelaunch on.
+2. Open `/launch/genesis`, connect the **creator wallet**, check the plan, tick "I reviewed", press the button, approve the
+   wallet prompts. **Stopping point:** when it finishes, write down the $HIVE mint and the three/four mint addresses.
+3. Set `NEXT_PUBLIC_HIVE_MINT`, run `initialize` (section 5), do section 6 onward, turn prelaunch off. The indexer finds
+   BEE and HONEY by itself (it discovers every $HIVE-quoted curve). Set `NEXT_PUBLIC_GENESIS_UI=false` again.
 
-Order, one transaction per step (so every step fits in 1232 bytes without a lookup table and can fail on its own):
+If $HIVE already exists (launched earlier, `NEXT_PUBLIC_HIVE_MINT` set), the page launches only the paired coins. It first
+checks that $HIVE's creator fees go 100% to the vault and stops otherwise (do section 4 step 2 first); each paired coin
+is then also registered through `/api/launch/confirm`. The page is not access-controlled: anyone who can open it can only
+spend their own wallet, but keep the flag off except on launch day.
 
-1. $HIVE `create` (SOL-quoted), then $HIVE dev buy (`devBuySol`, in SOL), then fee sharing: creator fees 100% to the vault.
-   Skipped when `NEXT_PUBLIC_HIVE_MINT` is already set (the page then launches only the paired coins).
-2. Per paired coin, in config order: `create_v2` quoted in $HIVE; optional dev buy paid in $HIVE (`devBuyHive`, from the
-   $HIVE the step-1 dev buy bought, so `hive.devBuySol` must be large enough: the run checks the wallet's $HIVE first and
-   stops before sending anything); fee sharing (`treasuryShareBps`, default 20% vault / 80% creator wallet);
-   `POST /api/launch/confirm`, which verifies the pairing on-chain before indexing. Coins that fail to register are
-   found by the indexer on its own.
+Transactions, one per step (each fits in 1232 bytes without a lookup table and can fail on its own):
 
-**Why not one transaction or a Jito bundle:** $HIVE create + dev buy already exceeds 1232 bytes (found on devnet), and
-a $HIVE-quoted create + buy does too. A bundle gives all-or-nothing, but costs a tip, needs a block-engine endpoint and a
-different signing flow, and an all-or-nothing launch of five or more transactions is worse than a resumable one: a failed
-step would throw away a $HIVE create that already has a market. The chosen design is sequential, **idempotent and
-resumable**: each mint keypair is saved before anything is sent; every step first checks the chain (mint exists, sharing
-config already lists the wanted holders, a saved signature landed); a rerun finishes what is missing and never creates a
-second coin or a second dev buy. Cost of the choice: for a few seconds $HIVE trades before its paired coins exist, and
-anyone can buy $HIVE and launch their own paired coin in that window (the paired coins are still launched; they just are
-not the first). If that matters, launch $HIVE with the dev buy and the paired coins in the same sitting, back to back.
+1. $HIVE `create` (SOL-quoted), $HIVE dev buy (`hive.devBuySol`, in SOL), fee sharing: creator fees 100% to the vault.
+2. Per paired coin, in config order: `create_v2` quoted in $HIVE; optional dev buy paid in $HIVE (`devBuyHive`); fee sharing
+   (`treasuryShareBps`, default 20% vault / 80% creator wallet); registration.
 
-**Empty top-3 slot.** Only two paired coins exist at genesis, so the keeper's ranking returns at most two targets. The
-split is `hive_bps` 50% to $HIVE and one slot per `max_targets` (3): 16.67% each. With `empty_slot_to_hive = false`
-(the devnet and recommended setting) the unused third slot **stays in the vault** and is spent in a later cycle once a
-third coin qualifies (it is not lost and not burned). With `true` it is added to the $HIVE buy (66.67% to $HIVE).
-`empty_slot_to_hive` is part of the timelocked params (section 5). Coins also need `RANKING_MIN_REAL_BUYERS` real buyers
-and `RANKING_MIN_AGE_SLOTS` age before they are targets at all; until BEE or HONEY qualify, 100% of the ecosystem share
-stays in the vault.
+**$HIVE budget for the paired dev buys.** The paired dev buys spend $HIVE that the creator wallet got from the $HIVE dev
+buy in step 1. The funding check runs *after* the $HIVE steps (a fresh $HIVE cannot be checked before it exists) and stops
+before the first paired coin if the wallet is short: top the wallet up with $HIVE, or lower `devBuyHive`, and rerun. Size
+`hive.devBuySol` in the config up front to cover the sum of `devBuyHive` plus 5% slippage. Both dev buys use 5% slippage.
+
+**Why not one transaction or a Jito bundle:** $HIVE create + dev buy already exceeds 1232 bytes (found on devnet), and a
+$HIVE-quoted create + buy does too. A bundle gives all-or-nothing but needs a tip, a block-engine endpoint and a different
+signing flow, and a failed bundle would discard a $HIVE create that already has a market. The chosen design is sequential
+and **idempotent and resumable**:
+
+* each mint keypair is journaled before anything is signed; the mint key is deleted from the journal once its create is
+  confirmed (so the downloadable record has no keys);
+* every transaction's signature is journaled *after signing and before broadcasting*, so a lost RPC response or a closed
+  tab cannot lead to a second spend: on resume the saved signature is looked up first, and a transaction is only rebuilt when
+  it was never seen and its blockhash has expired at **finalized** commitment;
+* a create counts as done only when the Pump bonding curve exists; fee sharing counts as done only when the live config
+  matches the wanted `(address, bps)` pairs exactly; on any mismatch the run stops and tells you (it never "repairs");
+* the run refuses a resume if the config's name or metadata for a journaled coin changed, if the journal is for another
+  wallet or cluster, or if the RPC's genesis hash is not the cluster you chose (the page derives it from
+  `NEXT_PUBLIC_SOLANA_NETWORK`; the script is devnet-only).
+
+Operational limits: one operator, one tab, same browser and origin for the whole launch (the journal is browser
+localStorage; clearing site data mid-launch loses the pending mint keys: a coin whose create already landed is still
+recognised on-chain, but then the signature record is lost and registration is left to the indexer). For a $HIVE-only
+interruption before the create lands, simply rerun. Cost of the sequential design: for a few seconds $HIVE trades before its
+paired coins exist, and anyone can launch their own $HIVE-paired coin in that window.
+
+**Empty top-3 slot.** Only two paired coins exist at genesis. The vault splits each cycle over `max_targets` (3) slots:
+`hive_bps` (50%) to $HIVE and an equal slot per target, 16.67% each, of the SOL budget (the vault's balance above rent,
+capped at `max_spend_per_cycle`) and likewise of any $HIVE the vault holds. The split is computed from the number of
+*committed* targets (what the keeper ranked and committed that cycle), and the ranking only counts coins that have enough
+real buyers and age (`RANKING_MIN_REAL_BUYERS`, `RANKING_MIN_AGE_SLOTS`). With two committed targets:
+
+* `empty_slot_to_hive = false` (devnet and suggested): $HIVE gets 50%, BEE 16.67%, HONEY 16.67%, and the third slot's 16.67%
+  is simply not spent that cycle; it stays in the vault balance. It is not earmarked: the next cycle takes a fresh split of
+  whatever the vault holds (still capped), so it is spent over time, not held for a future third coin. Integer rounding dust
+  always goes to the $HIVE leg.
+* `true`: that slot is added to the $HIVE leg (66.67% to $HIVE), including the matching share of vault-held $HIVE to burn.
+* With zero qualifying coins, `false` leaves the whole ecosystem 50% in the vault, `true` sends everything to $HIVE.
+
+This is a timelocked param (section 5). Decide it before initialize.
 
 Decisions to make before mainnet: the real images and metadata, `hive.devBuySol`, each `devBuyHive`, `treasuryShareBps`
-per coin, and **which wallet is the creator**: it signs everything above and receives the 80% creator-fee share of the
-paired coins (use a dedicated launch wallet, ideally a hardware wallet, not the multisig). The creator wallet can later
-change the shares of its coins' fee-sharing config, so treat it as a trusted role.
+per coin, `empty_slot_to_hive`, and **which wallet is the creator**: it signs everything above and receives the 80%
+creator-fee share of the paired coins (use a dedicated launch wallet, ideally hardware; it can later edit its coins' fee
+shares, so treat it as a trusted role).
 
 3. For coins launched through the site, the launch flow itself sets 80/20 fee sharing (creator / vault) and now
    creates the creator vault's $HIVE account first (needed for fresh coins, found on devnet).

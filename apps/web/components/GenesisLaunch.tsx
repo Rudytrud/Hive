@@ -4,12 +4,12 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { useRef, useState } from "react";
 import type { GenesisConfig } from "@/lib/genesis-config";
-import type { GenesisReportRow, GenesisState } from "@/lib/genesis";
+import { GENESIS_HASHES, type GenesisReportRow, type GenesisState } from "@/lib/genesis";
 import { WalletButton } from "./WalletButton";
 
 const q = (network: string) => (network === "mainnet-beta" ? "" : `?cluster=${network}`);
 
-export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl }: { config: GenesisConfig; network: string; existingHiveMint: string | null; vault: string | null; appUrl: string | null }) {
+export function GenesisLaunch({ config, network, existingHiveMint, vault, vaultProblem, appUrl }: { config: GenesisConfig; network: string; existingHiveMint: string | null; vault: string | null; vaultProblem: string | null; appUrl: string | null }) {
   const { connection } = useConnection();
   const { publicKey, signAllTransactions } = useWallet();
   const [log, setLog] = useState<string[]>([]);
@@ -21,14 +21,19 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl
   const mainnet = network === "mainnet-beta";
   const placeholders = [...(config.hive?.placeholder && !existingHiveMint ? [`$${config.hive.symbol}`] : []), ...config.pairedTokens.filter((t) => t.placeholderMetadata).map((t) => `$${t.symbol}`)];
   const storageKey = publicKey ? `hive-genesis:${network}:${publicKey.toBase58()}` : null;
+  const expectedGenesisHash = network === "mainnet-beta" || network === "devnet" ? GENESIS_HASHES[network] : null;
   const blockers = [
+    ...(!expectedGenesisHash ? [`Network "${network}" is not supported here (devnet or mainnet-beta only).`] : []),
+    ...(vaultProblem ? [vaultProblem] : []),
+    ...(!publicKey || signAllTransactions ? [] : ["This wallet cannot sign multiple transactions. Use Phantom, Solflare or Backpack."]),
+    ...(mainnet && placeholders.length ? [`Placeholder metadata (${placeholders.join(", ")}) must be replaced before a mainnet launch.`] : []),
     ...(!vault ? ["NEXT_PUBLIC_TREASURY_PDA (the vault) is not set."] : []),
     ...(!existingHiveMint && !config.hive ? ["No $HIVE mint is set and the config has no `hive` entry."] : []),
     ...(config.pairedTokens.length === 0 ? ["The config lists no paired tokens."] : []),
   ];
 
   async function start() {
-    if (running.current || !publicKey || !signAllTransactions || !vault || !storageKey) return;
+    if (running.current || !publicKey || !signAllTransactions || !vault || !storageKey || !expectedGenesisHash) return;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -37,6 +42,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl
       const { runGenesis } = await import("@/lib/genesis");
       const result = await runGenesis({
         connection,
+        expectedGenesisHash,
         signer: { publicKey, signAll: (txs) => signAllTransactions(txs) },
         config,
         vault: new PublicKey(vault),
@@ -65,9 +71,12 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl
     }
   }
 
+  /** Downloads the journal without the raw mint keys (they only matter for a coin whose create has not landed). */
   function downloadState() {
     if (!storageKey) return;
-    const blob = new Blob([localStorage.getItem(storageKey) ?? "{}"], { type: "application/json" });
+    const raw = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as GenesisState;
+    for (const c of Object.values(raw.coins ?? {})) delete c.mintSecret;
+    const blob = new Blob([JSON.stringify(raw, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `hive-genesis-${network}.json`;
@@ -93,7 +102,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl
         ))}
       </ol>
       <p className="mt-3 text-sm text-muted">
-        One wallet approval per step (create, dev buy, fee sharing for each coin). If anything stops, press the button again: finished steps are skipped and the same mint addresses are reused. Progress is kept in this browser; download it as a backup.
+        One wallet approval per step (create, dev buy, fee sharing for each coin). If anything stops, press the button again: finished steps are skipped and the same mint addresses are reused. Progress is kept in this browser (same site and wallet only, one tab at a time; do not clear site data mid-launch). The download is a record of signatures, not a restore file.
       </p>
       {placeholders.length > 0 && <p className="mt-3 text-sm text-danger">Placeholder images/metadata: {placeholders.join(", ")}. Replace them in config/genesis-paired-tokens.json before mainnet.</p>}
       {blockers.map((b) => (
@@ -109,7 +118,7 @@ export function GenesisLaunch({ config, network, existingHiveMint, vault, appUrl
         </button>
         {publicKey && (
           <button className="btn btn-ghost text-sm" onClick={downloadState}>
-            Download progress
+            Download record
           </button>
         )}
       </div>

@@ -12,12 +12,12 @@
  * APP_URL set: registers each paired coin via /api/launch/confirm.
  * Rerun with the same GENESIS_STATE to resume; finished steps are skipped. Devnet only (genesis hash check).
  */
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { parseGenesisConfig } from "../lib/genesis-config";
-import { formatReport, runGenesis, type GenesisState } from "../lib/genesis";
+import { formatReport, GENESIS_HASHES, runGenesis, type GenesisState } from "../lib/genesis";
 
 const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +38,7 @@ async function main() {
   console.log(`vault ${vault.toBase58()}  state ${statePath}`);
   const rows = await runGenesis({
     connection,
+    expectedGenesisHash: GENESIS_HASHES.devnet,
     signer: { publicKey: wallet.publicKey, signAll: async (txs) => txs.map((t) => (t.sign([wallet]), t)) },
     config,
     vault,
@@ -47,8 +48,11 @@ async function main() {
     store: {
       load: () => (existsSync(statePath) ? (JSON.parse(readFileSync(statePath, "utf8")) as GenesisState) : null),
       save: (s) => {
-        writeFileSync(statePath, JSON.stringify(s, null, 2));
-        chmodSync(statePath, 0o600);
+        // Atomic and private from the first byte: write a 0600 temp file, then rename over the journal.
+        const tmp = `${statePath}.tmp`;
+        writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
+        chmodSync(tmp, 0o600);
+        renameSync(tmp, statePath);
       },
     },
     register: app

@@ -143,13 +143,14 @@ export function LaunchForm({ enabled, blockers }: { enabled: boolean; blockers: 
           const b = await connection.confirmTransaction({ signature: sigBuy, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
           if (b.value.err) throw new Error("buy failed");
         } catch {
-          setWarning("Your token exists, but your first buy did not land. You can buy it from the token page.");
+          setWarning("Your token exists. Your first buy could not be confirmed: check your wallet's activity before buying again, because it may still go through.");
         }
       }
       setStep("fee_share");
       try {
         const sig2 = await connection.sendRawTransaction(feeShareTx.serialize(), { maxRetries: 3 });
-        await connection.confirmTransaction({ signature: sig2, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+        const f = await connection.confirmTransaction({ signature: sig2, blockhash: plan.blockhash, lastValidBlockHeight: plan.lastValidBlockHeight }, "confirmed");
+        if (f.value.err) throw new Error("fee share failed");
       } catch {
         setWarning("Your token exists, but the fee-share transaction did not land. Until it is set, the token is listed without the “Launched on Hive” mark.");
       }

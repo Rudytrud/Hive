@@ -26,6 +26,26 @@ nothing (wallet balance identical, every coin "existed").
 Both registered through `/api/launch/confirm` on a local build (HTTP 200). The hosted preview's indexer then discovered
 both on its own: BEE and HONEY are listed on its Explore page.
 
+## C. Hardened rerun (after the Codex review), fresh stand-in $HIVE, then a no-op rerun
+
+| Coin | Mint |
+| --- | --- |
+| $HIVEG | `8KWaYwg9zDZqR5gcv61HmE2tebhEv6x4RKsvzYPq81wL` |
+| BEE | `D2LQSz5f6P48bozoKkGg3Ns1dHfwNxDmJT8pDhZuh9tn` |
+| HONEY | `6JiY87vEjRhaBcZRCgDdYeHBgdc4f1TrTaAYPigtg986` |
+
+All steps landed on the first run with the new signature-before-broadcast journal (the saved ids were found on-chain); the
+second run sent nothing. The journal file had mode 600 and no mint keys after the creates landed.
+
+## Review
+
+Codex (read-only) reviewed the first version and found issues in resume safety, cluster checks, fee-split verification and
+the runbook order. Fixed in code: signature journaled before broadcast, finalized-commitment expiry, curve-based "create
+exists", exact (address, bps) fee-share comparison, existing-$HIVE fee check, mandatory genesis-hash check, placeholder block
+on mainnet, plan-drift check, mint keys purged after create, atomic 0600 journal, vault-PDA check on the page, wallet and
+network blockers, ambiguous-buy wording on the normal launch form. Not implemented: a cross-tab/cross-process lock and a
+restore-from-file flow (documented as operational limits in runbook 4b).
+
 ## Not tested
 * The `/launch/genesis` page with a real browser wallet (it builds, renders and shares its code path with the script).
 * Mainnet (by design), and a Jito bundle.
